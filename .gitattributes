@@ -1,0 +1,3 @@
+# .bat ファイルは、コマンドプロンプトで正しく動くよう、作業フォルダーでは Shift_JIS（CP932）・改行 CRLF にする。
+# リポジトリの中には UTF-8 で保存されるので、GitHub などで見ても文字化けしない。
+*.bat text eol=crlf working-tree-encoding=CP932

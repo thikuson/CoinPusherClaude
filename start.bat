@@ -2,12 +2,23 @@
 rem コイン落としゲームを起動する（ダブルクリックで実行）
 rem 開発用サーバーを起動し、ブラウザーでゲームを開く。
 rem このウィンドウを閉じるとサーバーが止まり、ゲームも動かなくなる。
+rem ※ コマンドプロンプトで日本語を正しく扱えるよう、このファイルは Shift_JIS（CP932）で保存している。
+rem   Git の中には UTF-8 で保存される（.gitattributes の設定）。
 
-rem 日本語の表示が文字化けしないよう、文字コードを UTF-8 にする
-chcp 65001 > nul
+set URL=http://localhost:5173/
 
 rem この .bat ファイルがあるフォルダー（プロジェクトのフォルダー）へ移動する
 cd /d "%~dp0"
+
+rem すでにサーバーが動いていれば、新しく起動せずにブラウザーで開くだけにする
+rem （Vite は同じプロジェクトのサーバーを 2 つ同時に起動できないため）
+curl -s -o nul %URL%
+if not errorlevel 1 (
+  echo ゲームのサーバーはすでに起動しています。ブラウザーで開きます。
+  start "" %URL%
+  timeout /t 3 > nul
+  exit /b 0
+)
 
 rem Node.js が入っているか確認する
 where npm > nul 2>&1
