@@ -14,6 +14,10 @@ import { playFanfare, playMiss, playReach, playReelStart, playReelStop } from ".
 
 const W = 1024; // 画面の横幅（ピクセル）
 const H = 512; // 画面の高さ（ピクセル）
+const BOTTOM_Y = 461; // 下の帯（保留と CHECK を表示する部分）の中央の高さ
+const CHECK_DOT_R = 15; // CHECK の丸の半径
+const CHECK_DOT_GAP = 40; // CHECK の丸の間隔
+const CHECK_DOT_X1 = W - 30 - CHECK_DOT_R; // CHECK のいちばん右の丸の中心
 const FONT = `"Yu Gothic UI", "Hiragino Sans", "Meiryo", sans-serif`;
 
 export const STOCK_MAX = 4; // 保留の上限
@@ -319,6 +323,17 @@ export class SlotScreen {
     this.phaseTime = 0;
   }
 
+  /**
+   * CHECK の i 番目（0 から）の丸の位置を、スクリーンの左上を (0, 0)、右下を (1, 1) とした割合で返す
+   * （コインがチェッカーを通ったときの光の軌跡の行き先に使う）
+   */
+  checkerDotPos(i: number): { u: number; v: number } {
+    const n = this.checkerNeeded;
+    const k = Math.min(Math.max(i, 0), n - 1);
+    const x = CHECK_DOT_X1 - (n - 1 - k) * CHECK_DOT_GAP;
+    return { u: x / W, v: BOTTOM_Y / H };
+  }
+
   /** 開発用：次に回るスロットを、指定した図柄で必ずそろえる */
   forceNext(symbol: number): void {
     this.forced = symbol;
@@ -497,7 +512,7 @@ export class SlotScreen {
 
   private renderBottom(): void {
     const g = this.g;
-    const y = 461; // 下の帯の中央
+    const y = BOTTOM_Y; // 下の帯の中央
     g.fillStyle = "rgba(0,0,0,0.5)";
     g.fillRect(0, 410, W, H - 410);
 
@@ -552,9 +567,9 @@ export class SlotScreen {
       g.fillText(`払い出し中　残り ${this.payoutLeft} 枚`, W - 30, y);
     } else {
       // チェッカーのポイント（たまるとスロットの保留が 1 つ増える）
-      const r = 15;
-      const gap = 40;
-      const x1 = W - 30 - r; // いちばん右の丸の中心
+      const r = CHECK_DOT_R;
+      const gap = CHECK_DOT_GAP;
+      const x1 = CHECK_DOT_X1; // いちばん右の丸の中心
       for (let i = 0; i < this.checkerNeeded; i++) {
         const cx = x1 - (this.checkerNeeded - 1 - i) * gap;
         g.beginPath();

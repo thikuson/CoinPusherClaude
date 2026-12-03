@@ -79,3 +79,53 @@ canvas {
     opacity: 0.55;
   }
 }
+
+/* 獲得の光の軌跡を描くキャンバス（画面全体に重ねる） */
+#gainTrails {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 5;
+}
+
+/* 光が届いたときに「獲得」の表示を弾ませる */
+#hud .item.pop {
+  animation: hudPop 0.3s ease-out;
+}
+
+@keyframes hudPop {
+  0% {
+    transform: scale(1);
+    box-shadow: 0 0 0 rgba(255, 210, 60, 0);
+  }
+  40% {
+    transform: scale(1.15);
+    box-shadow: 0 0 18px rgba(255, 210, 60, 0.9);
+  }
+  100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 rgba(255, 210, 60, 0);
+  }
+}
+
+/* サイド落ちの光が届いたときの、暗めの弾み */
+#hud .item.popDark {
+  animation: hudPopDark 0.35s ease-out;
+}
+
+@keyframes hudPopDark {
+  0% {
+    transform: scale(1);
+    box-shadow: 0 0 0 rgba(120, 90, 180, 0);
+  }
+  40% {
+    transform: scale(1.1);
+    box-shadow: 0 0 14px rgba(120, 90, 180, 0.8);
+  }
+  100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 rgba(120, 90, 180, 0);
+  }
+}

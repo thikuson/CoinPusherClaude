@@ -14,6 +14,7 @@ import {
 import { createCoinMaterials } from "./coinTexture";
 import { SlotScreen } from "./slot";
 import { JackpotBowl } from "./jackpot";
+import { GainTrails, type ScreenPoint } from "./gainTrails";
 
 // 動作モード（URL の末尾で切り替える）
 //   ?debug：「7」キーで、チェッカーを 5 枚通ったのと同じ扱いになり、スロットが回って 777 がそろう
@@ -910,15 +911,18 @@ function turnLaunchers(): void {
 let credit = START_CREDIT;
 let won = 0;
 let sideLost = 0; // サイド落ちした枚数
+let gainInFlight = 0; // 獲得したが、光の軌跡がまだ表示に届いていない枚数
+let sideInFlight = 0; // サイド落ちしたが、光の軌跡がまだ表示に届いていない枚数
 const creditEl = document.getElementById("credit")!;
 const wonEl = document.getElementById("won")!;
 const onTableEl = document.getElementById("onTable")!;
 const sideEl = document.getElementById("side")!;
 function updateHud(): void {
-  creditEl.textContent = String(credit);
-  wonEl.textContent = String(won);
+  // 光の軌跡が飛んでいる途中のコインは、着いたときに数字へ反映する
+  creditEl.textContent = String(credit - gainInFlight);
+  wonEl.textContent = String(won - gainInFlight);
   onTableEl.textContent = String(coins.length);
-  sideEl.textContent = String(sideLost);
+  sideEl.textContent = String(sideLost - sideInFlight);
 }
 
 // ---------------------------------------------------------------
@@ -969,6 +973,8 @@ window.addEventListener("keydown", (ev) => {
     unlockAudio();
     if (ev.repeat) return;
     slot.forceNext(0);
+    checkerFlash = 1.0;
+    playChecker();
     for (let i = 0; i < CHECKER_POINTS; i++) {
       won++;
       credit++;
@@ -1111,14 +1117,118 @@ function stepJackpot(): void {
   }
 }
 
-/** チェッカーを通ってコインが受け皿に落ちたとき：ポイントがたまり、規定数でスロットの保留を得る */
 let checkerPoints = 0;
 let checkerCount = 0; // チェッカーを通った枚数（開発中の確認用）
+// ---------------------------------------------------------------
+// 獲得の演出：受け皿に落ちたコインから光が飛び、表示に届いたら数字に反映する
+//   ふつうの獲得      ：金色の光が、画面左上の「獲得」の表示へ飛ぶ
+//   チェッカーを通過  ：水色の大きな光が、スクリーンの CHECK の丸へ飛ぶ。
+//                       着くと CHECK の丸が 1 つ点き、そこから金色の光が「獲得」へ飛ぶ
+//   サイド落ち        ：暗い紫の光が、画面上の「サイド落ち」の表示へ飛ぶ
+// ---------------------------------------------------------------
+const GAIN_COLOR = "#ffd040";
+const CHECK_COLOR = "#40e8ff";
+const SIDE_COLOR = "#5a4880"; // サイド落ち（損をした感じが出るよう、暗い色にする）
+const SIDE_CORE_COLOR = "#8a78b0"; // サイド落ちの光の玉の中心の色（白く光らせない）
+const MAX_TRAILS = 80; // 同時に飛ばす光の上限（これを超えた分は光を出さず、すぐに数字へ反映する）
+const gainTrails = new GainTrails();
+/** 物理の計算中に受け皿へ落ちたコイン（描画のときに光を出す） */
+const gainQueue: { x: number; y: number; z: number; viaChecker: boolean }[] = [];
+/** 物理の計算中にサイドの落とし口へ落ちたコイン */
+const sideQueue: { x: number; y: number; z: number }[] = [];
+const wonItemEl = wonEl.parentElement!;
+const sideItemEl = sideEl.parentElement!;
+
+/** 3D の位置を、画面上の位置（CSS ピクセル）に変換する */
+function toScreen(x: number, y: number, z: number): ScreenPoint {
+  const v = new THREE.Vector3(x, y, z).project(camera);
+  return { x: ((v.x + 1) / 2) * window.innerWidth, y: ((1 - v.y) / 2) * window.innerHeight };
+}
+
+/** 「獲得」の表示の位置 */
+function wonDisplayPos(): ScreenPoint {
+  const r = wonEl.getBoundingClientRect();
+  return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+}
+
+/** スクリーンの CHECK の i 番目の丸の位置 */
+function checkerDotScreenPos(i: number): ScreenPoint {
+  const { u, v } = slot.checkerDotPos(i);
+  return toScreen((u - 0.5) * SCREEN_W, SCREEN_Y + (0.5 - v) * SCREEN_H, WALL_Z + 0.02);
+}
+
+/** 表示を少し弾ませる（className でアニメーションの種類を選ぶ） */
+function popDisplay(el: HTMLElement, className: string): void {
+  el.classList.remove(className);
+  void el.offsetWidth; // アニメーションを最初からやり直すため
+  el.classList.add(className);
+}
+
+function popWonDisplay(): void {
+  popDisplay(wonItemEl, "pop");
+}
+
+/** 「サイド落ち」の表示の位置 */
+function sideDisplayPos(): ScreenPoint {
+  const r = sideEl.getBoundingClientRect();
+  return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+}
+
+/** 金色の光を「獲得」の表示へ飛ばす（光を出せないときは、すぐに反映する） */
+function flyToWon(from: ScreenPoint): void {
+  if (gainTrails.count >= MAX_TRAILS) {
+    gainInFlight--;
+    popWonDisplay();
+    return;
+  }
+  gainTrails.spawn(from, wonDisplayPos, GAIN_COLOR, 0.75, 5, () => {
+    gainInFlight--;
+    popWonDisplay();
+  });
+}
+
+/** 受け皿に落ちたコインの光を出す（毎フレーム） */
+function launchGainTrails(): void {
+  for (const c of gainQueue) {
+    gainInFlight++;
+    const from = toScreen(c.x, c.y, c.z);
+    if (!c.viaChecker) {
+      flyToWon(from);
+      continue;
+    }
+    if (gainTrails.count >= MAX_TRAILS) {
+      onChecker();
+      flyToWon(from);
+      continue;
+    }
+    // 次に点く丸をめがけて飛ばす
+    const dot = (checkerPoints + pendingCheckTrails) % CHECKER_POINTS;
+    pendingCheckTrails++;
+    gainTrails.spawn(from, () => checkerDotScreenPos(dot), CHECK_COLOR, 0.9, 8, () => {
+      pendingCheckTrails--;
+      onChecker();
+      flyToWon(checkerDotScreenPos(dot));
+    });
+  }
+  gainQueue.length = 0;
+
+  for (const c of sideQueue) {
+    sideInFlight++;
+    const done = () => {
+      sideInFlight--;
+      popDisplay(sideItemEl, "popDark");
+    };
+    if (gainTrails.count >= MAX_TRAILS) done();
+    else gainTrails.spawn(toScreen(c.x, c.y, c.z), sideDisplayPos, SIDE_COLOR, 1.0, 4, done, SIDE_CORE_COLOR);
+  }
+  sideQueue.length = 0;
+}
+let pendingCheckTrails = 0; // CHECK へ飛んでいる途中の光の数
+
+/** チェッカーを通ってコインが受け皿に落ちたとき：ポイントがたまり、規定数でスロットの保留を得る */
 function onChecker(): void {
   checkerCount++;
   checkerPoints++;
-  checkerFlash = 1.0;
-  playChecker();
   if (checkerPoints >= CHECKER_POINTS) {
     checkerPoints = 0;
     slot.addStock();
@@ -1244,12 +1354,20 @@ function stepPhysics(): void {
         if (!warmingUp) {
           won++;
           credit++;
-          playWin();
-          if (Math.abs(p.x) < CHECKER_HALF_W) onChecker();
+          const viaChecker = Math.abs(p.x) < CHECKER_HALF_W;
+          if (viaChecker) {
+            // チェッカーの看板を光らせ、専用の音を鳴らす（ポイントは光が CHECK に着いたときに加える）
+            checkerFlash = 1.0;
+            playChecker();
+          } else {
+            playWin();
+          }
+          gainQueue.push({ x: p.x, y: p.y, z: p.z, viaChecker });
         }
       } else if (!warmingUp) {
         // 左右の落とし口から落ちた（サイド落ち）
         sideLost++;
+        sideQueue.push({ x: p.x, y: p.y, z: p.z });
       }
       world.removeRigidBody(coins[i]);
       coins.splice(i, 1);
@@ -1289,6 +1407,17 @@ if (import.meta.env.DEV) {
     slot,
     /** スロットの保留を 1 つ増やす（図柄の番号を渡すと、その図柄で必ずそろう） */
     spin: (symbol?: number) => slot.debugSpin(symbol),
+    /** 獲得の演出を試す（x の位置から受け皿へ落ちたことにする） */
+    gain: (x: number) => {
+      won++;
+      credit++;
+      gainQueue.push({ x, y: -1.8, z: FRONT_Z + 0.3, viaChecker: Math.abs(x) < CHECKER_HALF_W });
+    },
+    /** サイド落ちの演出を試す（左右どちらかの落とし口へ落ちたことにする） */
+    side: (s: number) => {
+      sideLost++;
+      sideQueue.push({ x: Math.sign(s || 1) * (TABLE_INNER_HALF_W + SIDE_GAP_W / 2), y: -1.8, z: 2 });
+    },
     /** 指定した枚数を払い出す */
     payout: (n: number) => {
       payoutLeft += n;
@@ -1356,6 +1485,8 @@ function frame(now: number): void {
   checkerSignMat.color.setScalar(checkerFlash > 0 ? (Math.floor(checkerFlash * 10) % 2 ? 2.2 : 0.6) : 0.85);
   updateLamps(now / 1000);
 
+  launchGainTrails();
+  gainTrails.update(dt);
   updateHud();
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
