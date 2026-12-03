@@ -125,3 +125,80 @@ export function playThunk(strength: number): void {
     osc.stop(t + 0.2);
   }
 }
+
+// ---------------------------------------------------------------
+// スロット演出の音
+// ---------------------------------------------------------------
+
+/** 単純な音を 1 つ鳴らす（start は今からの秒数） */
+function tone(
+  freq: number,
+  start: number,
+  dur: number,
+  type: OscillatorType = "square",
+  vol = 0.06,
+  endFreq?: number,
+): void {
+  if (!ctx || !master || ctx.state !== "running") return;
+  const t = ctx.currentTime + start;
+  const osc = ctx.createOscillator();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, t);
+  if (endFreq) osc.frequency.exponentialRampToValueAtTime(endFreq, t + dur);
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(vol, t + 0.005);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  osc.connect(g).connect(master);
+  osc.start(t);
+  osc.stop(t + dur + 0.02);
+}
+
+/** リールが回り始めたときの音 */
+export function playReelStart(): void {
+  tone(300, 0, 0.25, "sawtooth", 0.05, 900);
+}
+
+/** リールが 1 つ止まったときの「カッ」という音 */
+export function playReelStop(): void {
+  tone(1200, 0, 0.06, "square", 0.07, 600);
+}
+
+/** リーチになったときの、上がっていく音 */
+export function playReach(): void {
+  [660, 880, 1100, 1320].forEach((f, i) => tone(f, i * 0.09, 0.12, "square", 0.05));
+  [660, 880, 1100, 1320].forEach((f, i) => tone(f, 0.45 + i * 0.09, 0.12, "square", 0.05));
+}
+
+/** 当たったときのファンファーレ */
+export function playFanfare(): void {
+  const notes = [523, 659, 784, 1047, 784, 1047];
+  const times = [0, 0.12, 0.24, 0.36, 0.56, 0.68];
+  notes.forEach((f, i) => tone(f, times[i], i === notes.length - 1 ? 0.7 : 0.14, "triangle", 0.12));
+  // 最後に和音を重ねる
+  for (const f of [523, 659, 784]) tone(f, 0.68, 0.7, "square", 0.025);
+}
+
+/** リーチが外れたときの、下がっていく音 */
+export function playMiss(): void {
+  tone(440, 0, 0.18, "triangle", 0.08);
+  tone(330, 0.18, 0.35, "triangle", 0.08, 260);
+}
+
+/** チェッカーをコインが通ったときの「ピロリン」という音 */
+export function playChecker(): void {
+  [988, 1319, 1976].forEach((f, i) => tone(f, i * 0.06, 0.12, "square", 0.05));
+}
+
+/** JP 抽選の玉が出てきたときの、転がる前ぶれの音 */
+export function playBallRelease(): void {
+  tone(200, 0, 0.4, "triangle", 0.1, 600);
+  tone(600, 0.4, 0.3, "square", 0.04, 1200);
+}
+
+/** JP（ジャックポット）に当たったときの、長めのファンファーレ */
+export function playJackpot(): void {
+  const melody = [523, 523, 523, 659, 784, 659, 784, 1047, 1047, 1047];
+  melody.forEach((f, i) => tone(f, i * 0.13, i === melody.length - 1 ? 1.2 : 0.12, "square", 0.06));
+  for (const f of [523, 659, 784, 1047]) tone(f, 1.17, 1.3, "triangle", 0.06);
+}

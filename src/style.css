@@ -51,3 +51,31 @@ canvas {
   place-items: center;
   font-size: 20px;
 }
+
+/* デモ・デバッグモードの表示 */
+#modeBadge {
+  position: fixed;
+  top: 12px;
+  right: 12px;
+  padding: 6px 16px;
+  border-radius: 8px;
+  background: rgba(200, 30, 60, 0.85);
+  border: 2px solid #ffd75a;
+  font-size: 22px;
+  font-weight: bold;
+  letter-spacing: 0.1em;
+  pointer-events: none;
+  animation: badgeBlink 1.6s ease-in-out infinite;
+}
+
+#modeBadge.debug {
+  background: rgba(30, 90, 200, 0.85);
+  font-size: 15px;
+  animation: none;
+}
+
+@keyframes badgeBlink {
+  50% {
+    opacity: 0.55;
+  }
+}
