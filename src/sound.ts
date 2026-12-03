@@ -202,3 +202,11 @@ export function playJackpot(): void {
   melody.forEach((f, i) => tone(f, i * 0.13, i === melody.length - 1 ? 1.2 : 0.12, "square", 0.06));
   for (const f of [523, 659, 784, 1047]) tone(f, 1.17, 1.3, "triangle", 0.06);
 }
+
+/** 一掃したときの、うなりながら上がっていく音と、決めの和音 */
+export function playSweep(): void {
+  tone(120, 0, 1.6, "sawtooth", 0.05, 480);
+  tone(180, 0.1, 1.5, "square", 0.025, 720);
+  [784, 988, 1175, 1568].forEach((f, i) => tone(f, 0.3 + i * 0.08, 0.18, "square", 0.04));
+  for (const f of [523, 784, 1047]) tone(f, 1.6, 0.6, "triangle", 0.07);
+}

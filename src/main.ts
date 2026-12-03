@@ -7,12 +7,13 @@ import {
   playClink,
   playFanfare,
   playJackpot,
+  playSweep,
   playThunk,
   playWin,
   unlockAudio,
 } from "./sound";
 import { createCoinMaterials } from "./coinTexture";
-import { SlotScreen } from "./slot";
+import { PAYOUTS, SYMBOL_NAMES, SlotScreen } from "./slot";
 import { JackpotBowl } from "./jackpot";
 import { GainTrails, type ScreenPoint } from "./gainTrails";
 
@@ -32,7 +33,8 @@ const PUSHER_TOP = 0.8; // プッシャー上面の高さ
 const PUSHER_HALF_D = 4; // プッシャーの奥行きの半分
 const PUSHER_FRONT_MIN = -2.4; // プッシャー前面の位置（いちばん奥）
 const PUSHER_FRONT_MAX = -0.4; // プッシャー前面の位置（いちばん手前）
-const PUSHER_PERIOD = 3.2; // プッシャーが 1 往復する秒数
+const PUSHER_PERIOD_START = 3.2; // プッシャーが 1 往復する秒数（ステージ 1）
+const PUSHER_PERIOD_END = 2.6; // プッシャーが 1 往復する秒数（最終ステージ。少しずつ速くなる）
 const WALL_Z = -6; // 奥の壁の前面（プッシャー上のコインをせき止める）
 const WALL_TOP = 6.6; // 奥の壁の上端（スクリーンを付けるので高くし、コインが裏へ飛び越えないようにする）
 const WALL_RESTITUTION = 0.55; // 奥の壁の跳ね返りの強さ（壁に当たった感を出す）
@@ -43,37 +45,68 @@ const STEP = 1 / 120; // 物理演算の 1 ステップの時間
 const START_CREDIT = DEMO_MODE ? 150 : 100; // 最初の手持ち枚数（デモモードは長く見られるよう多めにする）
 
 // チェッカー（台の手前の落ち口の中央。ここを通って受け皿に落ちたコインでポイントがたまる）
-const CHECKER_HALF_W = 0.9; // チェッカーの横幅の半分
+const CHECKER_HALF_W_START = 0.9; // チェッカーの横幅の半分（ステージ 1）
+const CHECKER_HALF_W_END = 1.4; // チェッカーの横幅の半分（最終ステージ。少しずつ広がる）
 const CHECKER_POINTS = 5; // スロットを 1 回回すのに必要なポイント
 
 // サイド落ち（下の段の左右の端にある落とし口。ここから落ちたコインは獲得にならない）
-const SIDE_GAP_W = 0.95; // 落とし口の幅（コインの直径より少し広い）
+const SIDE_GAP_W = 1.2; // 落とし口の幅（コインの直径の 1.4 倍ほど）
 const SIDE_GAP_Z0 = 1.0; // 落とし口の奥の端
 const SIDE_GAP_Z1 = 3.2; // 落とし口の手前の端
 const TABLE_INNER_HALF_W = TABLE_HALF_W - SIDE_GAP_W; // 落とし口の内側の台の横幅の半分
 
-// ボーナス物（下の段に置いてある宝箱・ボール・フィギュア）
+// ボーナス物（下の段に置いてある宝箱・ボール・フィギュア・コインの束）
 const CHEST_HALF: [number, number, number] = [0.6, 0.32, 0.4]; // 宝箱の大きさ（半分）
 const BALL_R = 0.45; // ボールの半径
 const FIGURE_R = 0.32; // フィギュアの半径（円柱として扱う）
 const FIGURE_HALF_H = 0.55; // フィギュアの高さの半分
-// 最初に置く位置
+const BUNDLE_COUNT = 10; // コインの束の枚数（獲得するとこの枚数が払い出される）
+const BUNDLE_HALF_H = (BUNDLE_COUNT * COIN_H) / 2; // コインの束の高さの半分
+// 最初に置く位置（BONUS_KINDS と同じ順番）
 const BONUS_STARTS = [
   { x: -3.0, z: 0.8 }, // 宝箱
   { x: 0.3, z: 1.8 }, // ボール
   { x: 3.2, z: 0.9 }, // フィギュア
+  { x: -1.2, z: 0.5 }, // コインの束
 ];
 const BONUS_RESPAWN = 4; // 獲得してから、払い出し口から代わりが出てくるまでの秒数
+const MAX_BONUS_ITEMS = 16; // ゴールドラッシュで増えるボーナス物の上限（物理演算が重くならないようにする）
+
+// ゴールドラッシュ（一掃。手持ちのコインを使って、上の段のコインを下の段へ押し出す）
+const SWEEP_BASE_COST = 500; // ゴールドラッシュに必要な枚数（n 回目は n 倍になる）
+const SWEEP_SPEED = 2.2; // ゴールドラッシュのバーが進む速さ（1 秒あたり）
+const SWEEP_FADE = 0.4; // バーが現れる・消えるのにかかる秒数
+const SWEEP_HALF: [number, number, number] = [TABLE_HALF_W - 0.05, 0.3, 0.12]; // バーの大きさ（半分）
+const SWEEP_START_Z = WALL_Z + SWEEP_HALF[2] + 0.02; // バーが現れる位置（奥の壁の前）
+const SWEEP_END_Z = PUSHER_FRONT_MAX + 0.3; // バーが止まる位置（プッシャーがいちばん手前に来たときの前面より先）
 
 // JP（ジャックポット）
-const JP_BASE = 300; // JP の最初の枚数（JP が出たらこの枚数に戻る）
+const JP_BASE = 300; // JP の最初の枚数（JP が出たらこの枚数に戻る。ステージが上がると増える）
+const JP_BASE_PER_STAGE = 50; // ステージが 1 つ上がるごとに増える JP の最初の枚数
+
+// ステージ：ゴールドラッシュ（一掃）の回数で上がり、台が少しずつ変化する
+// 台が変わるのは偶数のレベル（2・4・6…）になったときだけ。この段数で最終ステージ（LEVEL 24）になる
+const STAGE_MAX = 12;
+
+// フィーバー：777 がそろったときと JP が出たときに始まる特別な時間
+const FEVER_TIME = 30; // 1 回のフィーバーの秒数（続けて起きたら延長する）
+const FEVER_MAX = 60; // フィーバーの残り時間の上限
+const FEVER_MULTIPLIER = 2; // フィーバー中の払い出しの倍率
+
+// 特別なボーナス物：サイド落ちの合計がこの枚数に達すると、1 つだけ現れる
+const SPECIAL_UNLOCK_SIDE = 300;
+const CROWN_R = 0.48; // 王冠の半径（円柱として扱う）
+const CROWN_HALF_H = 0.32; // 王冠の高さの半分
 const JP_PER_COIN = 1 / 3; // コインを 1 枚投入するごとに JP に積み立てる枚数
 
-/** 時刻 t におけるプッシャー前面の z 座標 */
-function pusherFrontZ(t: number): number {
+/**
+ * プッシャー前面の z 座標
+ * @param phase 往復の進み具合（0〜1 で 1 往復）。ステージで速さが変わっても動きが飛ばないよう、時刻ではなく進み具合で表す
+ */
+function pusherFrontZ(phase: number): number {
   const mid = (PUSHER_FRONT_MIN + PUSHER_FRONT_MAX) / 2;
   const amp = (PUSHER_FRONT_MAX - PUSHER_FRONT_MIN) / 2;
-  return mid - amp * Math.cos((2 * Math.PI * t) / PUSHER_PERIOD);
+  return mid - amp * Math.cos(2 * Math.PI * phase);
 }
 
 await RAPIER.init();
@@ -166,6 +199,50 @@ const glassMat = new THREE.MeshStandardMaterial({
 });
 const pusherMat = new THREE.MeshStandardMaterial({ color: 0xd8dce8, metalness: 0.9, roughness: 0.2 });
 
+// フィーバー中に落とし口をふさぐふた。
+// 台の外側（ガラスの壁の下）にしまってあり、フィーバーが始まると外側から内側へ滑り出て落とし口を閉じ、
+// 終わると内側から外側へ滑って開く
+const COVER_MOVE_TIME = 0.6; // ふたが開け閉めにかかる秒数
+const sideCovers: { body: RAPIER.RigidBody; mesh: THREE.Mesh; side: number }[] = [];
+let coverClose = 0; // ふたの閉まり具合（0 = 開いている、1 = 閉じている）
+const feverCoverMat = new THREE.MeshBasicMaterial({ color: 0xff60c0, transparent: true, opacity: 0.8, toneMapped: false });
+
+/** 閉まり具合 k（0〜1）のときの、ふたの中心の x 座標（s は左右の向き） */
+function coverX(s: number, k: number): number {
+  const closed = TABLE_INNER_HALF_W + SIDE_GAP_W / 2; // 落とし口の真上
+  const open = TABLE_INNER_HALF_W + SIDE_GAP_W * 1.5 + 0.05; // 落とし口のすぐ外側（台の外）
+  return s * THREE.MathUtils.lerp(open, closed, k);
+}
+
+/** ふたを開け閉めする（物理の 1 ステップごと）。フィーバー中は閉じ、終わったら開く */
+function stepCovers(): void {
+  const target = feverLeft > 0 ? 1 : 0;
+  if (coverClose === target) return;
+  const d = STEP / COVER_MOVE_TIME;
+  coverClose = target > coverClose ? Math.min(1, coverClose + d) : Math.max(0, coverClose - d);
+  const k = coverClose * coverClose * (3 - 2 * coverClose); // 動き始めと終わりをなめらかにする
+  for (const c of sideCovers) {
+    const t = c.body.translation();
+    c.body.setNextKinematicTranslation({ x: coverX(c.side, k), y: t.y, z: t.z });
+  }
+}
+
+/** ふたの見た目を物理に合わせる（毎フレーム）。落とし口の上に出ている部分だけを見せる */
+function syncCovers(): void {
+  for (const c of sideCovers) {
+    const cx = Math.abs(c.body.translation().x);
+    const inner = TABLE_INNER_HALF_W;
+    const outer = TABLE_INNER_HALF_W + SIDE_GAP_W;
+    const lo = Math.max(inner, cx - SIDE_GAP_W / 2);
+    const hi = Math.min(outer, cx + SIDE_GAP_W / 2);
+    const w = hi - lo;
+    c.mesh.visible = w > 0.01;
+    if (!c.mesh.visible) continue;
+    c.mesh.scale.x = w;
+    c.mesh.position.x = c.side * (lo + hi) / 2;
+  }
+}
+
 // 台（上面が y = 0。奥はプッシャーの下まで伸ばす）。
 // 左右の端の手前寄りには、サイド落ちの落とし口を空けておく
 const TABLE_BACK_Z = FRONT_Z - 16;
@@ -186,6 +263,21 @@ addStaticBox([TABLE_INNER_HALF_W, 0.5, 8], [0, -0.5, FRONT_Z - 8], tableMat);
     const pit = new THREE.Mesh(new THREE.BoxGeometry(SIDE_GAP_W, 0.1, SIDE_GAP_Z1 - SIDE_GAP_Z0), pitMat);
     pit.position.set(x, -1.0, (SIDE_GAP_Z0 + SIDE_GAP_Z1) / 2);
     scene.add(pit);
+    // フィーバー中だけ落とし口をふさぐふた（プログラムで動かす板）。
+    // 落ちている途中のコインに重ならないよう、台の上面のすぐ下に薄く置く。
+    // 見た目は横幅 1 の板を、落とし口の上に出ている部分の幅に伸び縮みさせて使う
+    const body = world.createRigidBody(
+      RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(coverX(s, 0), -0.05, (SIDE_GAP_Z0 + SIDE_GAP_Z1) / 2),
+    );
+    world.createCollider(
+      RAPIER.ColliderDesc.cuboid(SIDE_GAP_W / 2, 0.05, (SIDE_GAP_Z1 - SIDE_GAP_Z0) / 2).setFriction(0.3),
+      body,
+    );
+    const coverMesh = new THREE.Mesh(new THREE.BoxGeometry(1, 0.02, SIDE_GAP_Z1 - SIDE_GAP_Z0), feverCoverMat);
+    coverMesh.position.set(0, -0.005, (SIDE_GAP_Z0 + SIDE_GAP_Z1) / 2);
+    coverMesh.visible = false;
+    scene.add(coverMesh);
+    sideCovers.push({ body, mesh: coverMesh, side: s });
     // 落とし口のふちの黄色い線（見た目だけ）
     for (const z of [SIDE_GAP_Z0 - 0.04, SIDE_GAP_Z1 + 0.04]) {
       const line = new THREE.Mesh(new THREE.BoxGeometry(SIDE_GAP_W, 0.01, 0.08), stripeMat);
@@ -213,19 +305,30 @@ const backWallCollider = addStaticBox(
 // チェッカー：台の手前の落ち口の中央部分。左右を金色の仕切りで区切ってあり、
 // この間を通って受け皿に落ちたコインはポイントになる（獲得枚数にも普通に数える）。
 // 仕切りは受け皿へ落ちる途中のコインを左右に分ける、実体のある板にしてある
+// ステージが上がると幅が広がるので、仕切りと看板は後から動かせるよう覚えておく
 const checkerSignMat = new THREE.MeshBasicMaterial({ toneMapped: false });
+let checkerHalfW = CHECKER_HALF_W_START;
+const checkerDividers: { collider: RAPIER.Collider; mesh: THREE.Mesh; side: number }[] = [];
+let checkerEdge: THREE.Mesh;
+let checkerSign: THREE.Mesh;
 {
   const gold = new THREE.MeshStandardMaterial({ color: 0xffd060, metalness: 0.9, roughness: 0.25 });
   for (const s of [-1, 1]) {
-    addStaticBox([0.03, 0.85, 0.3], [s * CHECKER_HALF_W, -0.95, FRONT_Z + 0.32], gold, 0.1);
+    const collider = addStaticBox([0.03, 0.85, 0.3], [s * checkerHalfW, -0.95, FRONT_Z + 0.32], null, 0.1);
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.7, 0.6), gold);
+    mesh.position.set(s * checkerHalfW, -0.95, FRONT_Z + 0.32);
+    mesh.castShadow = true;
+    scene.add(mesh);
+    checkerDividers.push({ collider, mesh, side: s });
   }
   // 台の手前の縁の、チェッカーの部分に色を付ける（見た目だけ）
   const edge = new THREE.Mesh(
-    new THREE.BoxGeometry(CHECKER_HALF_W * 2, 0.01, 0.25),
+    new THREE.BoxGeometry(CHECKER_HALF_W_START * 2, 0.01, 0.25),
     new THREE.MeshStandardMaterial({ color: 0x40e0ff, emissive: 0x106070, roughness: 0.4 }),
   );
   edge.position.set(0, 0.005, FRONT_Z - 0.13);
   scene.add(edge);
+  checkerEdge = edge;
   // 台の前面に「CHECK」の看板（通過すると点滅する）
   const canvas = document.createElement("canvas");
   canvas.width = 256;
@@ -244,9 +347,21 @@ const checkerSignMat = new THREE.MeshBasicMaterial({ toneMapped: false });
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   checkerSignMat.map = tex;
-  const sign = new THREE.Mesh(new THREE.PlaneGeometry(CHECKER_HALF_W * 2 - 0.2, 0.55), checkerSignMat);
+  const sign = new THREE.Mesh(new THREE.PlaneGeometry(CHECKER_HALF_W_START * 2 - 0.2, 0.55), checkerSignMat);
   sign.position.set(0, -0.5, FRONT_Z + 0.005);
   scene.add(sign);
+  checkerSign = sign;
+}
+
+/** チェッカーの幅を変える（仕切りの位置・縁の色・看板の大きさを合わせる） */
+function setCheckerWidth(halfW: number): void {
+  checkerHalfW = halfW;
+  for (const d of checkerDividers) {
+    d.collider.parent()!.setTranslation({ x: d.side * halfW, y: -0.95, z: FRONT_Z + 0.32 }, true);
+    d.mesh.position.x = d.side * halfW;
+  }
+  checkerEdge.scale.x = halfW / CHECKER_HALF_W_START;
+  checkerSign.scale.x = (halfW * 2 - 0.2) / (CHECKER_HALF_W_START * 2 - 0.2);
 }
 let checkerFlash = 0; // チェッカーの看板を光らせる残り時間
 
@@ -262,6 +377,8 @@ const PAYOUT_HALF_W = SCREEN_W / 2 - 0.4; // 払い出しでコインが落ち�
 
 const slot = new SlotScreen();
 slot.checkerNeeded = CHECKER_POINTS;
+// スロットの払い出しも、ボーナス物と同じようにゴールドラッシュで増える
+slot.payoutBoost = (base) => boosted(base);
 {
   // スクリーン本体（光って見えるよう、照明の影響を受けない材質にする）
   const screen = new THREE.Mesh(
@@ -315,7 +432,7 @@ const lamps: THREE.MeshStandardMaterial[] = [];
 
 /** ランプの光り方を更新する */
 function updateLamps(time: number): void {
-  const mode = slot.lampMode;
+  const mode = feverLeft > 0 ? "win" : slot.lampMode;
   lamps.forEach((mat, idx) => {
     const i = idx % LAMP_ROWS; // 下から何番目か
     let on: boolean;
@@ -480,10 +597,61 @@ function createFigureMesh(): THREE.Group {
   return group;
 }
 
+/** コインの束の見た目（コインを 10 枚積み、紙の帯で留めたもの） */
+const bundleCoinGeo = new THREE.CylinderGeometry(COIN_R, COIN_R, COIN_H * 0.96, 32);
+const bundleCoinMats = createCoinMaterials();
+const bundleBandMat = new THREE.MeshStandardMaterial({ color: 0xd02838, roughness: 0.7 });
+function createBundleMesh(): THREE.Group {
+  const group = new THREE.Group();
+  for (let i = 0; i < BUNDLE_COUNT; i++) {
+    const coin = new THREE.Mesh(bundleCoinGeo, bundleCoinMats);
+    // 少しずつずらし、向きもばらばらにして、積んだ感じを出す
+    coin.position.set((Math.random() - 0.5) * 0.03, -BUNDLE_HALF_H + COIN_H * (i + 0.5), (Math.random() - 0.5) * 0.03);
+    coin.rotation.y = Math.random() * Math.PI * 2;
+    group.add(coin);
+  }
+  const band = new THREE.Mesh(new THREE.CylinderGeometry(COIN_R + 0.015, COIN_R + 0.015, 0.22, 32, 1, true), bundleBandMat);
+  group.add(band);
+  return group;
+}
+
+/** 王冠の見た目（特別なボーナス物。紫のクッションに乗った金の王冠） */
+function createCrownMesh(): THREE.Group {
+  const R = CROWN_R;
+  const H = CROWN_HALF_H;
+  const group = new THREE.Group();
+  const cushion = new THREE.Mesh(
+    new THREE.CylinderGeometry(R, R, 0.16, 32),
+    new THREE.MeshStandardMaterial({ color: 0x6a2090, roughness: 0.8 }),
+  );
+  cushion.position.y = -H + 0.08;
+  const bandH = 0.24;
+  const band = new THREE.Mesh(new THREE.CylinderGeometry(R * 0.85, R * 0.8, bandH, 32, 1, true), goldMat);
+  band.position.y = -H + 0.16 + bandH / 2;
+  group.add(cushion, band);
+  // 縁のとがった飾りと、宝石
+  const gemColors = [0xff2040, 0x20a0ff, 0x30e070, 0xff2040, 0x20a0ff, 0x30e070];
+  const spikeH = 2 * H - 0.16 - bandH;
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    const spike = new THREE.Mesh(new THREE.ConeGeometry(0.1, spikeH, 12), goldMat);
+    spike.position.set(Math.sin(a) * R * 0.82, -H + 0.16 + bandH + spikeH / 2, Math.cos(a) * R * 0.82);
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(0.045, 10, 8), goldMat);
+    ball.position.set(spike.position.x, H + 0.02, spike.position.z);
+    const gem = new THREE.Mesh(
+      new THREE.SphereGeometry(0.06, 12, 8),
+      new THREE.MeshStandardMaterial({ color: gemColors[i], emissive: gemColors[i], emissiveIntensity: 0.5, roughness: 0.1 }),
+    );
+    gem.position.set(Math.sin(a) * R * 0.86, band.position.y, Math.cos(a) * R * 0.86);
+    group.add(spike, ball, gem);
+  }
+  return group;
+}
+
 /** ボーナス物の種類ごとの設定 */
 interface BonusKind {
   name: string; // 獲得したときにスクリーンに出す名前
-  bonus: number; // 払い出し枚数
+  bonus: number; // 払い出し枚数（ゴールドラッシュ 0 回のとき）
   halfHeight: number; // 高さの半分（置くときの高さに使う）
   halfDepth: number; // 奥行きの半分（払い出し口から落とすときの位置に使う）
   collider: () => RAPIER.ColliderDesc;
@@ -521,37 +689,133 @@ const BONUS_KINDS: BonusKind[] = [
     angularDamping: 1.5,
     mesh: createFigureMesh,
   },
+  {
+    // 普通のコインより重いので、押されてもずっしりと動く
+    name: "コインの束",
+    bonus: BUNDLE_COUNT,
+    halfHeight: BUNDLE_HALF_H,
+    halfDepth: COIN_R,
+    collider: () => RAPIER.ColliderDesc.cylinder(BUNDLE_HALF_H, COIN_R).setDensity(1).setFriction(0.5),
+    angularDamping: 1.5,
+    mesh: createBundleMesh,
+  },
 ];
+
+/**
+ * ボーナス物の出やすさ（獲得した後の代わりと、ゴールドラッシュで増える物に使う。合計 100）。
+ * どれも台の上を進む速さはほぼ同じなので、払い出し枚数の多い物ほど出にくくして釣り合いを取る
+ */
+const BONUS_WEIGHTS: Record<string, number> = {
+  フィギュア: 10,
+  宝箱: 15,
+  ボール: 25,
+  コインの束: 50,
+};
+
+/** 出やすさに合わせて、ボーナス物の種類をくじで選ぶ（王冠は含めない） */
+function pickBonusKind(): BonusKind {
+  const total = BONUS_KINDS.reduce((sum, k) => sum + BONUS_WEIGHTS[k.name], 0);
+  let r = Math.random() * total;
+  for (const k of BONUS_KINDS) {
+    r -= BONUS_WEIGHTS[k.name];
+    if (r < 0) return k;
+  }
+  return BONUS_KINDS[BONUS_KINDS.length - 1];
+}
+
+/** 特別なボーナス物（サイド落ちの合計で 1 つだけ現れる。ゴールドラッシュでは増えない） */
+const SPECIAL_KIND: BonusKind = {
+  name: "王冠",
+  bonus: 100,
+  halfHeight: CROWN_HALF_H,
+  halfDepth: CROWN_R,
+  collider: () => RAPIER.ColliderDesc.cylinder(CROWN_HALF_H, CROWN_R).setDensity(0.6).setFriction(0.5),
+  angularDamping: 1.5,
+  mesh: createCrownMesh,
+};
+
+/** 保存のときに種類を番号で表すための一覧 */
+const ALL_KINDS = [...BONUS_KINDS, SPECIAL_KIND];
+
+/**
+ * 格上げした払い出し枚数（ボーナス物とスロットで共通）。
+ * ゴールドラッシュ 1 回ごとに、その時点の枚数から 20% 増える（端数は切り上げ）。
+ * 小数の誤差で 60 が 61 にならないよう、整数のまま 6/5 倍して切り上げる
+ */
+function boosted(base: number): number {
+  let v = base;
+  for (let i = 0; i < sweepCount; i++) v = Math.ceil((v * 6) / 5);
+  return v;
+}
+
+/** ボーナス物のいまの払い出し枚数 */
+function bonusValue(kind: BonusKind): number {
+  return boosted(kind.bonus);
+}
 
 class BonusItem {
   body: RAPIER.RigidBody | null = null;
   /** 代わりが出てくるまでの残り時間（-1 なら待っていない） */
   respawn = -1;
-  readonly mesh: THREE.Group;
+  /** 台の上に出てからの秒数（開発中の調整用） */
+  age = 0;
+  mesh: THREE.Group;
 
+  /**
+   * @param pos 最初に置く位置。null なら、少し後に払い出し口から落としてくる
+   */
   constructor(
-    readonly kind: BonusKind,
-    pos: { x: number; y: number; z: number },
+    public kind: BonusKind,
+    pos: { x: number; y: number; z: number } | null,
+    rot?: { x: number; y: number; z: number; w: number },
   ) {
-    this.mesh = kind.mesh();
-    this.mesh.traverse((o) => {
-      o.castShadow = true;
-      o.receiveShadow = true;
-    });
-    scene.add(this.mesh);
-    this.spawn(pos);
+    this.mesh = BonusItem.createMesh(kind);
+    if (pos) {
+      this.spawn(pos, rot);
+    } else {
+      this.mesh.visible = false;
+      this.respawn = 0.3;
+    }
   }
 
-  spawn(pos: { x: number; y: number; z: number }): void {
+  spawn(pos: { x: number; y: number; z: number }, rot = { x: 0, y: 0, z: 0, w: 1 }): void {
     this.body = world.createRigidBody(
       RAPIER.RigidBodyDesc.dynamic()
         .setTranslation(pos.x, pos.y, pos.z)
+        .setRotation(rot)
         .setLinearDamping(0.1)
         .setAngularDamping(this.kind.angularDamping)
         .setCcdEnabled(true),
     );
     world.createCollider(this.kind.collider().setRestitution(0.05), this.body);
     this.mesh.visible = true;
+    this.age = 0;
+  }
+
+  private static createMesh(kind: BonusKind): THREE.Group {
+    const mesh = kind.mesh();
+    mesh.traverse((o) => {
+      o.castShadow = true;
+      o.receiveShadow = true;
+    });
+    mesh.visible = false;
+    scene.add(mesh);
+    return mesh;
+  }
+
+  /** 種類を変える（台の上にないときだけ呼ぶ。次に出てくるときはこの種類になる） */
+  setKind(kind: BonusKind): void {
+    if (kind === this.kind) return;
+    scene.remove(this.mesh);
+    this.kind = kind;
+    this.mesh = BonusItem.createMesh(kind);
+  }
+
+  /** 物理と描画から取り除く（つづきからを読み込むとき） */
+  dispose(): void {
+    if (this.body) world.removeRigidBody(this.body);
+    this.body = null;
+    scene.remove(this.mesh);
   }
 
   /** 描画を物理の状態に合わせる */
@@ -882,7 +1146,7 @@ class Launcher {
 
   /** コインを 1 枚投入する（実際にレールへ出すのは step の中） */
   drop(): void {
-    if (credit - this.pending <= 0 || this.pending >= MAX_PENDING) return;
+    if (usableCredit() - this.pending <= 0 || this.pending >= MAX_PENDING) return;
     this.pending++;
   }
 }
@@ -914,12 +1178,21 @@ let sideLost = 0; // サイド落ちした枚数
 let gainInFlight = 0; // 獲得したが、光の軌跡がまだ表示に届いていない枚数
 let sideInFlight = 0; // サイド落ちしたが、光の軌跡がまだ表示に届いていない枚数
 const creditEl = document.getElementById("credit")!;
+
+/**
+ * いま使える手持ちの枚数（画面に出している枚数）。
+ * 獲得したコインは光の軌跡が表示に届いてから手持ちに数えるので、飛んでいる途中の分はまだ使えない。
+ * これを引かずに使えるようにすると、飛んでいる分を先に使ってしまい、表示がマイナスになることがある
+ */
+function usableCredit(): number {
+  return credit - gainInFlight;
+}
 const wonEl = document.getElementById("won")!;
 const onTableEl = document.getElementById("onTable")!;
 const sideEl = document.getElementById("side")!;
 function updateHud(): void {
   // 光の軌跡が飛んでいる途中のコインは、着いたときに数字へ反映する
-  creditEl.textContent = String(credit - gainInFlight);
+  creditEl.textContent = String(usableCredit());
   wonEl.textContent = String(won - gainInFlight);
   onTableEl.textContent = String(coins.length);
   sideEl.textContent = String(sideLost - sideInFlight);
@@ -948,12 +1221,12 @@ function aimByPointer(ev: PointerEvent): void {
 
 renderer.domElement.addEventListener("pointerdown", (ev) => {
   unlockAudio();
-  if (DEMO_MODE) return; // デモモードでは操作を受け付けない
+  if (DEMO_MODE || !gameStarted) return; // デモモードとタイトル画面では操作を受け付けない
   aimByPointer(ev);
   launcher.drop();
 });
 window.addEventListener("pointermove", (ev) => {
-  if (!DEMO_MODE) aimByPointer(ev);
+  if (!DEMO_MODE && gameStarted) aimByPointer(ev);
 });
 
 // ---------------------------------------------------------------
@@ -967,6 +1240,7 @@ const KEY_TURN: Record<string, number> = { ArrowUp: 1, ArrowDown: -1 };
 const HANDLED_KEYS = new Set(["ArrowUp", "ArrowDown", "Space", "Enter", "NumpadEnter"]);
 
 window.addEventListener("keydown", (ev) => {
+  if (!gameStarted) return; // タイトル画面の間は受け付けない
   // デバッグモード：「7」で、コインがチェッカーを 5 枚通ったのと同じ扱いにする
   // （獲得と手持ちが 5 枚増え、スロットが 1 回分たまる）。次に回るスロットは必ず 777 がそろう
   if (DEBUG_MODE && (ev.code === "Digit7" || ev.code === "Numpad7")) {
@@ -986,6 +1260,12 @@ window.addEventListener("keydown", (ev) => {
     // デモモードでは操作を受け付けない（矢印キーなどでページが動かないようにだけしておく）
     if (HANDLED_KEYS.has(ev.code)) ev.preventDefault();
     unlockAudio();
+    return;
+  }
+  // G：ゴールドラッシュする
+  if (ev.code === "KeyG") {
+    unlockAudio();
+    if (!ev.repeat) startSweep();
     return;
   }
   if (!HANDLED_KEYS.has(ev.code)) return;
@@ -1016,7 +1296,7 @@ if (DEMO_MODE) {
   demoEl.textContent = "デモ";
   document.body.appendChild(demoEl);
 } else if (DEBUG_MODE) {
-  demoEl.textContent = "デバッグ（7 キーで 777）";
+  demoEl.innerHTML = "デバッグ<small>7 キーで 777</small>";
   demoEl.classList.add("debug");
   document.body.appendChild(demoEl);
 }
@@ -1026,8 +1306,10 @@ function updateDemo(dt: number): void {
   if (!DEMO_MODE) return;
   // 手持ちが 0 枚の間は投入を休む。コインを獲得して手持ちが増えたら、そのまま続ける
   // （右上の「デモ」の表示は変えない）
-  if (credit <= 0) return;
+  if (usableCredit() <= 0) return;
   demoTime += dt;
+  // 手持ちに余裕ができたら、ゴールドラッシュも使ってみせる
+  if (usableCredit() - launcher.pending >= sweepCost() + 100) startSweep();
   // 投入機をゆっくり左右（奥と手前）に振る
   const s = 0.5 - 0.5 * Math.cos((demoTime / DEMO_SWING_PERIOD) * Math.PI * 2);
   setLauncherAim(MIN_AIM + (MAX_AIM - MIN_AIM) * s);
@@ -1080,25 +1362,30 @@ function updateCamera(dt: number): void {
 }
 
 slot.onWin = (n, symbol) => {
-  payoutLeft += n;
-  // 7 がそろったら JP 抽選へ
+  payoutLeft += n * feverMultiplier();
+  // 7 がそろったら JP 抽選へ。フィーバーも始まる
   if (symbol === 0) {
     jpQueue++;
     jpDelay = JP_START_DELAY;
+    startFever();
   }
 };
 
 jp.onResult = (pocket) => {
   jpCamHold = JP_CAM_HOLD;
+  const mul = feverMultiplier();
+  const feverNote = mul > 1 ? `（フィーバー ×${mul}）` : "";
   if (pocket === "JP") {
-    const n = Math.floor(jpPool);
+    const n = Math.floor(jpPool) * mul;
     payoutLeft += n;
-    jpPool = JP_BASE;
-    slot.announce("JACKPOT!!", `+${n} 枚`, 7);
+    jpPool = jpBase();
+    slot.announce("JACKPOT!!", `+${n} 枚${feverNote}`, 7);
     playJackpot();
+    startFever();
   } else {
-    payoutLeft += pocket;
-    slot.announce(`${pocket} 枚 獲得！`, "JP 抽選の結果", 3);
+    const n = pocket * mul;
+    payoutLeft += n;
+    slot.announce(`${n} 枚 獲得！`, `JP 抽選の結果${feverNote}`, 3);
     playFanfare();
   }
 };
@@ -1240,20 +1527,34 @@ function onChecker(): void {
 }
 
 /** ボーナス物の処理（物理の 1 ステップごと）：受け皿に落ちたら払い出し、代わりを出す */
+/** ボーナス物の種類ごとの記録（開発中の調整用） */
+const bonusLog: Record<string, { won: number; side: number; time: number }> = {};
+
 function stepBonusItems(): void {
   for (const item of bonusItems) {
     if (item.body) {
+      item.age += STEP;
       const p = item.body.translation();
       if (p.y < -1.8) {
+        if (!warmingUp) {
+          // 開発中の調整用に、種類ごとの獲得・サイド落ちの回数と、出てから落ちるまでの時間を記録する
+          const log = (bonusLog[item.kind.name] ??= { won: 0, side: 0, time: 0 });
+          if (p.z > FRONT_Z - 0.5) log.won++;
+          else log.side++;
+          log.time += item.age;
+        }
         if (p.z > FRONT_Z - 0.5 && !warmingUp) {
-          payoutLeft += item.kind.bonus;
-          slot.announce(`${item.kind.name}ゲット！`, `+${item.kind.bonus} 枚`, 3);
+          const n = bonusValue(item.kind) * feverMultiplier();
+          payoutLeft += n;
+          slot.announce(`${item.kind.name}ゲット！`, `+${n} 枚${feverLeft > 0 ? "（フィーバー ×2）" : ""}`, 3);
           playFanfare();
         }
         world.removeRigidBody(item.body);
         item.body = null;
         item.mesh.visible = false;
         item.respawn = BONUS_RESPAWN;
+        // 代わりに出てくる物は、出やすさに合わせてくじで決める（王冠は必ず王冠のまま）
+        if (item.kind !== SPECIAL_KIND) item.setKind(pickBonusKind());
       }
     } else if (item.respawn >= 0) {
       item.respawn -= STEP;
@@ -1306,23 +1607,450 @@ function stepPayout(): void {
 }
 
 // ---------------------------------------------------------------
+// ゴールドラッシュ：手持ちのコインを使い、光るバーで上の段（プッシャーの上）のコインを
+// 下の段へまとめて押し出す。必要な枚数は 1 回ごとに 500 枚ずつ増える。
+// 終わるたびに、ボーナス物がランダムに 1 つ増え、払い出し枚数が 20% 上がり、ステージが上がる
+// ---------------------------------------------------------------
+const SWEEP_NAME = "ゴールドラッシュ"; // 画面に出す名前（ここを変えれば呼び名をまとめて変えられる）
+let sweepCount = 0; // ゴールドラッシュをした回数
+/** ゴールドラッシュの進み具合（null なら動いていない） */
+let sweep: { body: RAPIER.RigidBody; time: number } | null = null;
+// 光って見えるよう、照明の影響を受けない材質にする
+const sweepMat = new THREE.MeshBasicMaterial({ color: 0xff8a20, transparent: true, opacity: 0, toneMapped: false });
+const sweepMesh = new THREE.Mesh(new THREE.BoxGeometry(...SWEEP_HALF.map((v) => v * 2) as [number, number, number]), sweepMat);
+sweepMesh.visible = false;
+scene.add(sweepMesh);
+const SWEEP_Y = PUSHER_TOP + 0.02 + SWEEP_HALF[1]; // バーの中心の高さ（下面がプッシャーの上面すれすれ）
+const SWEEP_MOVE_TIME = (SWEEP_END_Z - SWEEP_START_Z) / SWEEP_SPEED;
+
+/** 次のゴールドラッシュに必要な枚数 */
+function sweepCost(): number {
+  return SWEEP_BASE_COST * (sweepCount + 1);
+}
+
+/** いまゴールドラッシュできるか（投入待ちのコインの分は、もう使ったものとして数える） */
+function canSweep(): boolean {
+  return gameStarted && !sweep && usableCredit() - launcher.pending >= sweepCost();
+}
+
+/** ゴールドラッシュを始める */
+function startSweep(): void {
+  if (!canSweep()) return;
+  credit -= sweepCost();
+  sweepCount++;
+  const body = world.createRigidBody(
+    RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, SWEEP_Y, SWEEP_START_Z),
+  );
+  // コインがバーに乗り上げにくいよう、摩擦は小さくする
+  world.createCollider(RAPIER.ColliderDesc.cuboid(...SWEEP_HALF).setFriction(0.05), body);
+  sweep = { body, time: 0 };
+  sweepMesh.visible = true;
+  slot.announce(`${SWEEP_NAME}！`, `${sweepCount} 回目`, 2.5);
+  playSweep();
+  updateSweepButton();
+}
+
+/** ゴールドラッシュのバーを動かす（物理の 1 ステップごと） */
+function stepSweep(): void {
+  if (!sweep) return;
+  sweep.time += STEP;
+  // 現れてから少し待ち、なめらかに加速・減速しながら手前へ進む
+  const u = THREE.MathUtils.clamp((sweep.time - SWEEP_FADE) / SWEEP_MOVE_TIME, 0, 1);
+  const k = u * u * (3 - 2 * u);
+  sweep.body.setNextKinematicTranslation({ x: 0, y: SWEEP_Y, z: SWEEP_START_Z + (SWEEP_END_Z - SWEEP_START_Z) * k });
+  if (sweep.time >= SWEEP_FADE * 2 + SWEEP_MOVE_TIME) {
+    world.removeRigidBody(sweep.body);
+    sweep = null;
+    sweepMesh.visible = false;
+    const added = addBonusItem();
+    const stageBefore = appliedStage;
+    applyStage();
+    // レベルが上がったこと・ボーナス物が増えたこと・台が変わったことをまとめて知らせる
+    const sub =
+      `払い出し 20% アップ${added ? `・${added}が増えた` : ""}` +
+      `${appliedStage !== stageBefore ? "・台が変化" : ""}`;
+    slot.announce(`LEVEL ${levelOf(sweepCount)}`, sub, 3.5);
+    playFanfare();
+    updateSweepButton();
+  }
+}
+
+/** バーの見た目を物理に合わせる（毎フレーム） */
+function syncSweepMesh(): void {
+  if (!sweep) return;
+  const t = sweep.body.translation();
+  sweepMesh.position.set(t.x, t.y, t.z);
+  // 最初と最後の SWEEP_FADE 秒で、現れたり消えたりする
+  const total = SWEEP_FADE * 2 + SWEEP_MOVE_TIME;
+  const a = Math.min(1, sweep.time / SWEEP_FADE, (total - sweep.time) / SWEEP_FADE);
+  sweepMat.opacity = 0.85 * Math.max(0, a);
+  // 明るさを細かく脈打たせる
+  sweepMat.color.setHex(0xff8a20).multiplyScalar(1.3 + 0.5 * Math.sin(sweep.time * 20));
+}
+
+/** ボーナス物をランダムに 1 つ増やす（払い出し口から落としてくる）。増えた物の名前を返す */
+function addBonusItem(): string | null {
+  // 特別なボーナス物は上限の数に含めない
+  if (bonusItems.filter((b) => b.kind !== SPECIAL_KIND).length >= MAX_BONUS_ITEMS) return null;
+  const kind = pickBonusKind();
+  bonusItems.push(new BonusItem(kind, null));
+  return kind.name;
+}
+
+// ゴールドラッシュのボタン（画面の右下）
+const sweepBtn = document.createElement("button");
+sweepBtn.id = "sweepBtn";
+sweepBtn.className = "gameUi";
+document.body.appendChild(sweepBtn);
+sweepBtn.addEventListener("click", () => {
+  unlockAudio();
+  if (!DEMO_MODE) startSweep();
+});
+let sweepBtnState = "";
+/** ボタンの表示を更新する（内容が変わったときだけ書き換える） */
+function updateSweepButton(): void {
+  const enabled = canSweep() && !DEMO_MODE;
+  const state = `${sweepCost()}|${enabled}|${!!sweep}`;
+  if (state === sweepBtnState) return;
+  sweepBtnState = state;
+  sweepBtn.disabled = !enabled;
+  sweepBtn.innerHTML =
+    `<span class="title">${sweep ? `${SWEEP_NAME}中…` : SWEEP_NAME}</span>` +
+    `<span class="cost">${sweepCost()} 枚</span>` +
+    `<span class="count">G キー</span>`;
+}
+
+// ---------------------------------------------------------------
+// ステージ：偶数のレベルになるたびに上がる（LEVEL 24 で最終ステージ）。
+// 1 段ごとに、少しずつ次のように変わる
+//   ・プッシャーが速くなる（1 往復 3.2 秒 → 2.6 秒）
+//   ・チェッカーが広がる（幅 1.8 → 2.8）
+//   ・JP の最初の枚数が増える（300 枚 → 900 枚）
+//   ・台の枠と背景の色が変わる（赤 → 紫 → 青 → 緑 → 金）
+// ---------------------------------------------------------------
+const BG_COLOR = scene.background as THREE.Color;
+
+/**
+ * 画面に出すレベル（ゴールドラッシュの回数 + 1。上限なく増え続ける）。
+ * 台の見た目などの変化（ステージ）は LEVEL 24 で止まるが、
+ * 払い出しはその後も増えるので、レベルは止めずに数え続ける
+ */
+function levelOf(count: number): number {
+  return count + 1;
+}
+
+/**
+ * いまのステージ（台の変化の段階）。レベルが偶数になるたびに 1 つ上がる
+ * （LEVEL 1 = 0、LEVEL 2・3 = 1、LEVEL 4・5 = 2 …）。STAGE_MAX で止まる
+ */
+function stageLevel(): number {
+  return Math.min(Math.floor(levelOf(sweepCount) / 2), STAGE_MAX);
+}
+let appliedStage = 0; // 最後に台へ反映したステージ（変わったかどうかの判断に使う）
+
+/** JP が出た後に戻る枚数（ステージで増える） */
+function jpBase(): number {
+  return JP_BASE + JP_BASE_PER_STAGE * stageLevel();
+}
+
+/** いまのステージに合わせて台を変える */
+function applyStage(): void {
+  appliedStage = stageLevel();
+  const t = appliedStage / STAGE_MAX;
+  pusherPeriod = THREE.MathUtils.lerp(PUSHER_PERIOD_START, PUSHER_PERIOD_END, t);
+  setCheckerWidth(THREE.MathUtils.lerp(CHECKER_HALF_W_START, CHECKER_HALF_W_END, t));
+  // 色相を赤（0.96）から、紫・青・緑を通って金（0.13 + 1）へ少しずつ回す
+  const hue = (0.96 - t * 0.83 + 1) % 1;
+  // HSL は画面に見える色（sRGB）として指定する
+  frameMat.color.setHSL(hue, 0.5, 0.24 + t * 0.06, THREE.SRGBColorSpace);
+  BG_COLOR.setHSL(hue, 0.25, 0.1 + t * 0.02, THREE.SRGBColorSpace);
+  if (jpPool < jpBase()) jpPool = jpBase();
+}
+
+// ---------------------------------------------------------------
+// フィーバー：777 がそろったときと JP が出たときに始まる 30 秒間。
+// サイドの落とし口にふたがされ、払い出し（スロット・JP 抽選・ボーナス物）が 2 倍になる
+// ---------------------------------------------------------------
+let feverLeft = 0; // フィーバーの残り秒数
+const feverEl = document.createElement("div");
+feverEl.id = "fever";
+document.body.appendChild(feverEl);
+
+function feverMultiplier(): number {
+  return feverLeft > 0 ? FEVER_MULTIPLIER : 1;
+}
+
+/** フィーバーを始める（フィーバー中なら延長する） */
+function startFever(): void {
+  feverLeft = Math.min(FEVER_MAX, feverLeft + FEVER_TIME);
+}
+
+/** フィーバーの表示とふたを更新する（毎フレーム） */
+function updateFever(time: number): void {
+  const on = feverLeft > 0;
+  syncCovers();
+  feverCoverMat.color.setHSL((time * 0.8) % 1, 1, 0.6);
+  if (on) {
+    feverEl.textContent = `FEVER！ 払い出し ×${FEVER_MULTIPLIER}・サイド封鎖 残り ${Math.ceil(feverLeft)} 秒`;
+  }
+  feverEl.classList.toggle("on", on);
+}
+
+// ---------------------------------------------------------------
+// 特別なボーナス物（王冠）：サイド落ちの合計が 300 枚になると、1 つだけ現れる
+// ---------------------------------------------------------------
+let specialUnlocked = false;
+
+function checkSpecialUnlock(): void {
+  if (specialUnlocked || sideLost < SPECIAL_UNLOCK_SIDE) return;
+  specialUnlocked = true;
+  bonusItems.push(new BonusItem(SPECIAL_KIND, null));
+  slot.announce(`${SPECIAL_KIND.name}が出現！`, `サイド落ち ${SPECIAL_UNLOCK_SIDE} 枚達成`, 4);
+  playJackpot();
+}
+
+// ---------------------------------------------------------------
+// 画面左の情報（ステージ・ボーナス物の払い出し枚数）
+// ---------------------------------------------------------------
+const infoEl = document.createElement("div");
+infoEl.id = "info";
+infoEl.className = "gameUi";
+document.body.appendChild(infoEl);
+let infoState = "";
+function updateInfo(): void {
+  // ボーナス物とスロットを 1 つの表にまとめ、数字と「枚」の位置が上下でそろうようにする
+  const row = (name: string, n: number, cls = "") =>
+    `<tr class="${cls}"><td>${name}</td><td class="num">${n}</td><td class="unit">枚</td></tr>`;
+  const head = (text: string) => `<tr class="head"><td colspan="3">${text}</td></tr>`;
+  // ボーナス物は払い出し枚数の多い順に並べる。王冠は出現する前から同じ位置（一番上）に置き、
+  // 出現するまでは名前と枚数の代わりに「？？？」とサイド落ちの進み具合を出す
+  const kinds = [...BONUS_KINDS, SPECIAL_KIND].sort((a, b) => bonusValue(b) - bonusValue(a));
+  const rows = [
+    head("ボーナス物"),
+    ...kinds.map((k) => {
+      if (k !== SPECIAL_KIND) return row(k.name, bonusValue(k));
+      if (specialUnlocked) return row(k.name, bonusValue(k), "special");
+      const side = Math.min(sideLost - sideInFlight, SPECIAL_UNLOCK_SIDE);
+      return `<tr class="locked"><td>？？？</td><td colspan="2">サイド落ち ${side} / ${SPECIAL_UNLOCK_SIDE}</td></tr>`;
+    }),
+  ];
+  // スロットの払い出し枚数（図柄ごと）
+  rows.push(head("スロット"), ...PAYOUTS.map((p, i) => row(`${SYMBOL_NAMES[i]} そろい`, boosted(p))));
+  const stage = `LEVEL ${levelOf(sweepCount)}`;
+  const html = `<div class="stage">${stage}</div><table>${rows.join("")}</table>`;
+  if (html === infoState) return;
+  infoState = html;
+  infoEl.innerHTML = html;
+}
+
+// ---------------------------------------------------------------
+// 保存と、タイトル画面（はじめから・つづきから）
+// ---------------------------------------------------------------
+const SAVE_KEY = "coinPusherClaude.save.v1";
+let gameStarted = DEMO_MODE; // タイトル画面の間は false（物理を止め、操作を受け付けない）
+
+type Vec3Arr = [number, number, number];
+type QuatArr = [number, number, number, number];
+interface SaveData {
+  version: 1;
+  savedAt: number;
+  credit: number;
+  won: number;
+  sideLost: number;
+  sweepCount: number;
+  jpPool: number;
+  jpQueue: number;
+  payoutLeft: number;
+  checkerPoints: number;
+  stock: number;
+  feverLeft: number;
+  specialUnlocked: boolean;
+  pusherPhase: number;
+  coins: number[][]; // [x, y, z, qx, qy, qz, qw]
+  items: { kind: number; pos: Vec3Arr | null; rot: QuatArr | null }[];
+}
+
+const r4 = (v: number) => Math.round(v * 10000) / 10000;
+
+function readSave(): SaveData | null {
+  try {
+    const text = localStorage.getItem(SAVE_KEY);
+    if (!text) return null;
+    const data = JSON.parse(text) as SaveData;
+    return data.version === 1 ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+/** いまの状態を保存できるか（抽選やゴールドラッシュの途中は、結果が失われるので保存しない） */
+function saveBlockedReason(): string | null {
+  if (jp.active) return "JP 抽選中";
+  if (sweep) return `${SWEEP_NAME}中`;
+  if (slot.busy) return "スロット回転中";
+  return null;
+}
+
+function saveGame(): boolean {
+  if (saveBlockedReason()) return false;
+  const data: SaveData = {
+    version: 1,
+    savedAt: Date.now(),
+    credit,
+    won,
+    sideLost,
+    sweepCount,
+    jpPool,
+    jpQueue,
+    payoutLeft,
+    checkerPoints,
+    stock: slot.stock,
+    feverLeft,
+    specialUnlocked,
+    pusherPhase,
+    coins: coins.map((c) => {
+      const t = c.translation();
+      const q = c.rotation();
+      return [t.x, t.y, t.z, q.x, q.y, q.z, q.w].map(r4);
+    }),
+    items: bonusItems.map((b) => {
+      const kind = ALL_KINDS.indexOf(b.kind);
+      if (!b.body) return { kind, pos: null, rot: null };
+      const t = b.body.translation();
+      const q = b.body.rotation();
+      return { kind, pos: [t.x, t.y, t.z].map(r4) as Vec3Arr, rot: [q.x, q.y, q.z, q.w].map(r4) as QuatArr };
+    }),
+  };
+  try {
+    localStorage.setItem(SAVE_KEY, JSON.stringify(data));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 保存した状態を読み込み、台の上をその状態に置き換える */
+function loadGame(data: SaveData): void {
+  for (const c of coins) world.removeRigidBody(c);
+  coins.length = 0;
+  for (const b of bonusItems) b.dispose();
+  bonusItems.length = 0;
+
+  for (const c of data.coins) {
+    spawnCoin({ x: c[0], y: c[1], z: c[2] }, new THREE.Quaternion(c[3], c[4], c[5], c[6]));
+  }
+  for (const it of data.items) {
+    const kind = ALL_KINDS[it.kind];
+    if (!kind) continue;
+    const pos = it.pos ? { x: it.pos[0], y: it.pos[1], z: it.pos[2] } : null;
+    const rot = it.rot ? { x: it.rot[0], y: it.rot[1], z: it.rot[2], w: it.rot[3] } : undefined;
+    bonusItems.push(new BonusItem(kind, pos, rot));
+  }
+  credit = data.credit;
+  won = data.won;
+  sideLost = data.sideLost;
+  sweepCount = data.sweepCount;
+  jpPool = data.jpPool;
+  jpQueue = data.jpQueue;
+  payoutLeft = data.payoutLeft;
+  checkerPoints = data.checkerPoints;
+  slot.checkerPoints = checkerPoints;
+  slot.stock = data.stock;
+  feverLeft = data.feverLeft;
+  specialUnlocked = data.specialUnlocked;
+  pusherPhase = data.pusherPhase;
+  pusherBody.setTranslation({ x: 0, y: PUSHER_TOP / 2, z: pusherFrontZ(pusherPhase) - PUSHER_HALF_D }, true);
+  applyStage();
+}
+
+// 保存ボタン（画面の左下）
+const saveBtn = document.createElement("button");
+saveBtn.id = "saveBtn";
+saveBtn.className = "gameUi";
+saveBtn.textContent = "保存";
+if (!DEMO_MODE) document.body.appendChild(saveBtn);
+const toastEl = document.createElement("div");
+toastEl.id = "toast";
+document.body.appendChild(toastEl);
+let toastTimer = 0;
+function showToast(text: string): void {
+  toastEl.textContent = text;
+  toastEl.classList.add("on");
+  clearTimeout(toastTimer);
+  toastTimer = window.setTimeout(() => toastEl.classList.remove("on"), 1800);
+}
+saveBtn.addEventListener("click", () => {
+  unlockAudio();
+  const blocked = saveBlockedReason();
+  if (blocked) showToast(`${blocked}は保存できません`);
+  else if (saveGame()) showToast("保存しました");
+  else showToast("保存に失敗しました");
+});
+let saveBtnState = "";
+function updateSaveButton(): void {
+  const blocked = saveBlockedReason();
+  const state = blocked ?? "";
+  if (state === saveBtnState) return;
+  saveBtnState = state;
+  saveBtn.textContent = blocked ? `保存（${blocked}は不可）` : "保存";
+  saveBtn.classList.toggle("blocked", !!blocked);
+}
+
+/** タイトル画面を出す（止まったゲーム画面の上に重ねる） */
+function showTitle(): void {
+  document.body.classList.add("titleMode");
+  const title = document.createElement("div");
+  title.id = "title";
+  const data = readSave();
+  let info = "保存したデータはありません";
+  if (data) {
+    const d = new Date(data.savedAt);
+    info =
+      `保存日時 ${d.toLocaleString("ja-JP")}<br>` +
+      `手持ち ${data.credit} 枚・獲得 ${data.won} 枚・LEVEL ${levelOf(data.sweepCount)}`;
+  }
+  title.innerHTML =
+    `<h1>コイン落とし</h1>` +
+    `<div class="buttons">` +
+    `<button id="newGame">はじめから</button>` +
+    `<button id="continueGame" ${data ? "" : "disabled"}>つづきから</button>` +
+    `</div>` +
+    `<div class="saveInfo">${info}</div>`;
+  document.body.appendChild(title);
+  const start = (load: boolean) => {
+    unlockAudio();
+    if (load && data) loadGame(data);
+    title.remove();
+    document.body.classList.remove("titleMode");
+    gameStarted = true;
+    last = performance.now();
+  };
+  title.querySelector("#newGame")!.addEventListener("click", () => start(false));
+  title.querySelector("#continueGame")!.addEventListener("click", () => start(true));
+}
+
+// ---------------------------------------------------------------
 // 物理の 1 ステップ
 // ---------------------------------------------------------------
-let simTime = 0;
+let pusherPhase = 0; // プッシャーの往復の進み具合（0〜1）
+let pusherPeriod = PUSHER_PERIOD_START; // プッシャーが 1 往復する秒数（ステージで変わる）
 let warmingUp = true; // 最初の安定化中は音を鳴らさず、得点も数えない
 
 function stepPhysics(): void {
-  simTime += STEP;
+  pusherPhase = (pusherPhase + STEP / pusherPeriod) % 1;
+  if (feverLeft > 0) feverLeft = Math.max(0, feverLeft - STEP);
+  stepCovers();
   pusherBody.setNextKinematicTranslation({
     x: 0,
     y: PUSHER_TOP / 2,
-    z: pusherFrontZ(simTime) - PUSHER_HALF_D,
+    z: pusherFrontZ(pusherPhase) - PUSHER_HALF_D,
   });
   turnLaunchers();
   for (const l of launchers) l.step();
   stepPayout();
   stepJackpot();
   stepBonusItems();
+  stepSweep();
   world.step(eventQueue);
 
   eventQueue.drainCollisionEvents((h1, h2, started) => {
@@ -1354,7 +2082,7 @@ function stepPhysics(): void {
         if (!warmingUp) {
           won++;
           credit++;
-          const viaChecker = Math.abs(p.x) < CHECKER_HALF_W;
+          const viaChecker = Math.abs(p.x) < checkerHalfW;
           if (viaChecker) {
             // チェッカーの看板を光らせ、専用の音を鳴らす（ポイントは光が CHECK に着いたときに加える）
             checkerFlash = 1.0;
@@ -1373,6 +2101,7 @@ function stepPhysics(): void {
       coins.splice(i, 1);
     }
   }
+  if (!warmingUp) checkSpecialUnlock();
 }
 
 // 開発中だけ、ブラウザーのコンソールから状態を調べられるようにする
@@ -1399,6 +2128,9 @@ if (import.meta.env.DEV) {
       jpActive: jp.active,
       checkerCount,
       checkerPoints,
+      sweepCount,
+      stage: stageLevel(),
+      feverLeft,
       bonusItems: bonusItems.map((b) => (b.body ? { name: b.kind.name, ...b.body.translation() } : null)),
     }),
     /** JP 抽選の玉をすぐに出す */
@@ -1411,13 +2143,30 @@ if (import.meta.env.DEV) {
     gain: (x: number) => {
       won++;
       credit++;
-      gainQueue.push({ x, y: -1.8, z: FRONT_Z + 0.3, viaChecker: Math.abs(x) < CHECKER_HALF_W });
+      gainQueue.push({ x, y: -1.8, z: FRONT_Z + 0.3, viaChecker: Math.abs(x) < checkerHalfW });
     },
     /** サイド落ちの演出を試す（左右どちらかの落とし口へ落ちたことにする） */
     side: (s: number) => {
       sideLost++;
       sideQueue.push({ x: Math.sign(s || 1) * (TABLE_INNER_HALF_W + SIDE_GAP_W / 2), y: -1.8, z: 2 });
     },
+    /** 手持ちを増やす（ゴールドラッシュを試すときに使う） */
+    addCredit: (n: number) => {
+      credit += n;
+    },
+    /** ゴールドラッシュする（手持ちが足りなければ何もしない） */
+    sweep: () => startSweep(),
+    /** フィーバーを始める */
+    fever: () => startFever(),
+    /** サイド落ちの枚数を増やす（王冠の出現を試すときに使う） */
+    addSide: (n: number) => {
+      sideLost += n;
+    },
+    save: () => saveGame(),
+    bonusLog,
+    /** ボーナス物の種類をくじで選ぶ（出やすさの確認用） */
+    pickBonus: () => pickBonusKind().name,
+    bonusItems,
     /** 指定した枚数を払い出す */
     payout: (n: number) => {
       payoutLeft += n;
@@ -1428,8 +2177,10 @@ if (import.meta.env.DEV) {
 // 最初に並べたコインを落ち着かせる（約 2 秒分を先に計算する）
 for (let i = 0; i < 240; i++) stepPhysics();
 warmingUp = false;
+applyStage();
 updateHud();
 document.getElementById("loading")!.remove();
+if (!gameStarted) showTitle();
 
 // ---------------------------------------------------------------
 // 毎フレームの処理
@@ -1445,10 +2196,12 @@ function frame(now: number): void {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
 
-  applyKeyTurn(dt);
-  updateDemo(dt);
-
-  acc += dt;
+  // タイトル画面の間は、物理を止めて描画だけ行う
+  if (gameStarted) {
+    applyKeyTurn(dt);
+    updateDemo(dt);
+    acc += dt;
+  }
   let steps = 0;
   while (acc >= STEP && steps < 6) {
     stepPhysics();
@@ -1460,6 +2213,7 @@ function frame(now: number): void {
   const pp = pusherBody.translation();
   pusherMesh.position.set(pp.x, pp.y, pp.z);
   for (const b of bonusItems) b.syncMesh();
+  syncSweepMesh();
   jp.syncMesh();
   updateCamera(dt);
   for (const l of launchers) l.syncMesh();
@@ -1484,10 +2238,14 @@ function frame(now: number): void {
   checkerFlash = Math.max(0, checkerFlash - dt);
   checkerSignMat.color.setScalar(checkerFlash > 0 ? (Math.floor(checkerFlash * 10) % 2 ? 2.2 : 0.6) : 0.85);
   updateLamps(now / 1000);
+  updateFever(now / 1000);
+  updateInfo();
+  updateSaveButton();
 
   launchGainTrails();
   gainTrails.update(dt);
   updateHud();
+  updateSweepButton();
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
 }

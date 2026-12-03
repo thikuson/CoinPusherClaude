@@ -23,8 +23,8 @@ const FONT = `"Yu Gothic UI", "Hiragino Sans", "Meiryo", sans-serif`;
 export const STOCK_MAX = 4; // 保留の上限
 
 // 図柄：0 = 7、1 = BAR、2 = 星、3 = ベル、4 = チェリー
-const SYMBOL_NAMES = ["7", "BAR", "スター", "ベル", "チェリー"];
-const PAYOUTS = [50, 30, 20, 15, 10]; // そろったときに払い出す枚数
+export const SYMBOL_NAMES = ["7", "BAR", "スター", "ベル", "チェリー"];
+export const PAYOUTS = [50, 30, 20, 15, 10]; // そろったときに払い出す枚数（格上げ前の枚数）
 const HIT_WEIGHTS = [3, 3, 6, 8, 12]; // 100 回あたり、その図柄でそろう回数（合計 32 回）
 const MISS_REACH_RATE = 0.35; // 外れのうち、リーチになってから外れる割合
 
@@ -134,6 +134,8 @@ export class SlotScreen {
   jpChance = false;
   /** そろったときに呼ばれる（払い出す枚数と、そろった図柄の番号。0 が 7） */
   onWin: (coins: number, symbol: number) => void = () => {};
+  /** 格上げ前の払い出し枚数から、いまの枚数を求める（main.ts が設定する。ゴールドラッシュで増える） */
+  payoutBoost: (base: number) => number = (base) => base;
 
   // 画面に大きく出すお知らせ（JP の結果、宝箱の獲得など）
   private announceTitle = "";
@@ -168,6 +170,11 @@ export class SlotScreen {
     if (this.phase === "reach") return "reach";
     if (this.phase === "spin") return "spin";
     return "idle";
+  }
+
+  /** スロットが回っている途中か（保存してよいかの判断に使う） */
+  get busy(): boolean {
+    return this.phase !== "idle";
   }
 
   /** 画面に大きくお知らせを出す */
@@ -309,7 +316,7 @@ export class SlotScreen {
     this.phaseTime = 0;
     if (this.winSymbol >= 0) {
       this.phase = "win";
-      this.lastWin = PAYOUTS[this.winSymbol];
+      this.lastWin = this.payoutBoost(PAYOUTS[this.winSymbol]);
       playFanfare();
       this.onWin(this.lastWin, this.winSymbol);
     } else {

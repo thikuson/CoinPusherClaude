@@ -52,32 +52,36 @@ canvas {
   font-size: 20px;
 }
 
-/* デモ・デバッグモードの表示 */
+/* デモ・デバッグモードの表示（手持ちなどの表示の下）。
+   ほかの枠やボタンと見分けがつくよう、斜めのしま模様のテープのような見た目にする */
 #modeBadge {
   position: fixed;
-  top: 12px;
-  right: 12px;
-  padding: 6px 16px;
-  border-radius: 8px;
-  background: rgba(200, 30, 60, 0.85);
-  border: 2px solid #ffd75a;
-  font-size: 22px;
-  font-weight: bold;
-  letter-spacing: 0.1em;
+  top: 62px;
+  left: 12px;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 3px 14px;
+  background: repeating-linear-gradient(-45deg, #c81e3c 0 10px, #8e1028 10px 20px);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 900;
+  letter-spacing: 0.15em;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+  clip-path: polygon(8px 0, 100% 0, calc(100% - 8px) 100%, 0 100%);
   pointer-events: none;
-  animation: badgeBlink 1.6s ease-in-out infinite;
+  user-select: none;
 }
 
 #modeBadge.debug {
-  background: rgba(30, 90, 200, 0.85);
-  font-size: 15px;
-  animation: none;
+  background: repeating-linear-gradient(-45deg, #1f6fd0 0 10px, #134a96 10px 20px);
 }
 
-@keyframes badgeBlink {
-  50% {
-    opacity: 0.55;
-  }
+#modeBadge small {
+  font-size: 12px;
+  font-weight: bold;
+  letter-spacing: 0.05em;
+  opacity: 0.9;
 }
 
 /* 獲得の光の軌跡を描くキャンバス（画面全体に重ねる） */
@@ -128,4 +132,270 @@ canvas {
     transform: scale(1);
     box-shadow: 0 0 0 rgba(120, 90, 180, 0);
   }
+}
+
+/* 一掃のボタン（画面の右下） */
+#sweepBtn {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  min-width: 150px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 10px 18px;
+  border-radius: 12px;
+  border: 2px solid #ffd75a;
+  background: linear-gradient(#e0402a, #9c1a28);
+  color: #fff;
+  font-family: inherit;
+  cursor: pointer;
+  box-shadow: 0 0 16px rgba(255, 180, 60, 0.6);
+  z-index: 6;
+}
+
+#sweepBtn:hover:not(:disabled) {
+  filter: brightness(1.15);
+}
+
+#sweepBtn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+#sweepBtn:disabled {
+  background: rgba(40, 30, 50, 0.85);
+  border-color: rgba(255, 215, 90, 0.35);
+  box-shadow: none;
+  cursor: default;
+  color: rgba(255, 255, 255, 0.55);
+}
+
+#sweepBtn .title {
+  font-size: 19px;
+  font-weight: bold;
+  letter-spacing: 0.08em;
+}
+
+#sweepBtn .cost {
+  font-size: 16px;
+  font-weight: bold;
+  color: #ffd75a;
+}
+
+#sweepBtn .count {
+  font-size: 11px;
+  opacity: 0.8;
+}
+
+/* 画面右上の情報（ステージ・ボーナス物とスロットの払い出し枚数）。手持ちなどの表示と同じ高さに置く。
+   画面が狭いと左側の投入機を隠してしまうので、右側に置く */
+#info {
+  position: fixed;
+  top: 12px;
+  right: 12px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.55);
+  border: 1px solid rgba(255, 210, 90, 0.5);
+  font-size: 13px;
+  pointer-events: none;
+}
+
+#info .stage {
+  font-size: 18px;
+  font-weight: bold;
+  color: #ffd75a;
+  letter-spacing: 0.1em;
+  margin-bottom: 2px;
+}
+
+#info table {
+  border-collapse: collapse;
+}
+
+#info td {
+  padding: 1px 0;
+}
+
+/* 数字は右揃え、「枚」はその右に続けて置く */
+#info td.num {
+  text-align: right;
+  padding-left: 14px;
+  font-weight: bold;
+  color: #ffd75a;
+}
+
+#info td.unit {
+  padding-left: 3px;
+  color: #ffd75a;
+}
+
+#info tr.head td {
+  padding-top: 6px;
+  font-size: 11px;
+  opacity: 0.7;
+  border-bottom: 1px solid rgba(255, 210, 90, 0.3);
+}
+
+#info tr.special td {
+  color: #ff9ad8;
+}
+
+#info tr.locked td {
+  opacity: 0.6;
+}
+
+#info tr.locked td:last-child {
+  text-align: right;
+  padding-left: 14px;
+}
+
+/* 保存ボタン（画面の左下） */
+#saveBtn {
+  position: fixed;
+  left: 16px;
+  bottom: 16px;
+  padding: 10px 22px;
+  border-radius: 10px;
+  border: 2px solid #8fd0ff;
+  background: linear-gradient(#2a70c0, #1a3c80);
+  color: #fff;
+  font-family: inherit;
+  font-size: 16px;
+  font-weight: bold;
+  cursor: pointer;
+  z-index: 6;
+}
+
+#saveBtn:hover {
+  filter: brightness(1.15);
+}
+
+#saveBtn.blocked {
+  background: rgba(40, 30, 50, 0.85);
+  border-color: rgba(143, 208, 255, 0.35);
+  color: rgba(255, 255, 255, 0.6);
+  font-size: 13px;
+}
+
+/* 保存したときなどの短いお知らせ */
+#toast {
+  position: fixed;
+  left: 50%;
+  bottom: 28px;
+  transform: translateX(-50%);
+  padding: 8px 20px;
+  border-radius: 20px;
+  background: rgba(0, 0, 0, 0.75);
+  font-size: 16px;
+  opacity: 0;
+  transition: opacity 0.25s;
+  pointer-events: none;
+  z-index: 8;
+}
+
+#toast.on {
+  opacity: 1;
+}
+
+/* フィーバー中の表示（画面上の中央） */
+#fever {
+  position: fixed;
+  top: 64px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 20px;
+  border-radius: 10px;
+  background: linear-gradient(90deg, #ff3080, #ffb020, #40e080, #40a0ff, #c050ff);
+  background-size: 300% 100%;
+  border: 2px solid #fff;
+  font-size: 20px;
+  font-weight: bold;
+  text-shadow: 0 0 6px rgba(0, 0, 0, 0.8);
+  white-space: nowrap;
+  pointer-events: none;
+  display: none;
+  animation: feverFlow 1.2s linear infinite;
+  z-index: 6;
+}
+
+#fever.on {
+  display: block;
+}
+
+@keyframes feverFlow {
+  to {
+    background-position: 300% 0;
+  }
+}
+
+/* タイトル画面（止まったゲーム画面の上に重ねる） */
+body.titleMode #hud,
+body.titleMode .gameUi,
+body.titleMode #modeBadge,
+body.titleMode #fever {
+  display: none !important;
+}
+
+#title {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 28px;
+  background: radial-gradient(rgba(10, 5, 20, 0.35), rgba(10, 5, 20, 0.8));
+  z-index: 10;
+}
+
+#title h1 {
+  margin: 0;
+  font-size: 72px;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  color: #ffd75a;
+  text-shadow:
+    0 4px 0 #9c4a10,
+    0 0 30px rgba(255, 200, 60, 0.8);
+}
+
+#title .buttons {
+  display: flex;
+  gap: 24px;
+}
+
+#title button {
+  min-width: 200px;
+  padding: 14px 28px;
+  border-radius: 14px;
+  border: 2px solid #ffd75a;
+  background: linear-gradient(#e0402a, #9c1a28);
+  color: #fff;
+  font-family: inherit;
+  font-size: 24px;
+  font-weight: bold;
+  letter-spacing: 0.1em;
+  cursor: pointer;
+  box-shadow: 0 0 18px rgba(255, 180, 60, 0.6);
+}
+
+#title button:hover:not(:disabled) {
+  filter: brightness(1.15);
+}
+
+#title button:disabled {
+  background: rgba(40, 30, 50, 0.85);
+  border-color: rgba(255, 215, 90, 0.35);
+  color: rgba(255, 255, 255, 0.45);
+  box-shadow: none;
+  cursor: default;
+}
+
+#title .saveInfo {
+  font-size: 15px;
+  line-height: 1.7;
+  text-align: center;
+  opacity: 0.85;
 }
