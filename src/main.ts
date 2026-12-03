@@ -25,7 +25,7 @@ const DEMO_MODE = urlParams.has("demo");
 // ---------------------------------------------------------------
 // 台の寸法など（単位はゲーム内の長さ。コインの直径がおよそ 1）
 // ---------------------------------------------------------------
-const TABLE_HALF_W = 6; // 台の横幅の半分
+const TABLE_HALF_W = 7; // 台の横幅の半分
 const FRONT_Z = 4; // 台の手前の端（ここから落ちると受け皿へ）
 const PUSHER_TOP = 0.8; // プッシャー上面の高さ
 const PUSHER_HALF_D = 4; // プッシャーの奥行きの半分
@@ -36,7 +36,7 @@ const WALL_Z = -6; // 奥の壁の前面（プッシャー上のコインをせ�
 const WALL_TOP = 6.6; // 奥の壁の上端（スクリーンを付けるので高くし、コインが裏へ飛び越えないようにする）
 const WALL_RESTITUTION = 0.55; // 奥の壁の跳ね返りの強さ（壁に当たった感を出す）
 const COIN_R = 0.42; // コインの半径
-const COIN_H = 0.11; // コインの厚さ
+const COIN_H = 0.08; // コインの厚さ
 const MAX_COINS = 1000; // 同時に存在できるコインの上限
 const STEP = 1 / 120; // 物理演算の 1 ステップの時間
 const START_CREDIT = DEMO_MODE ? 150 : 100; // 最初の手持ち枚数（デモモードは長く見られるよう多めにする）
@@ -669,11 +669,12 @@ const AIM_KEY_SPEED = THREE.MathUtils.degToRad(60); // キーを押し続けた�
 const AIM_NUDGE = THREE.MathUtils.degToRad(3); // キーを 1 回押したときに回る角度
 const AIM_TURN_SPEED = THREE.MathUtils.degToRad(120); // 投入機が実際に回る最大の速さ（1 秒あたり）
 const CHUTE_RUN = 3.0; // レールの水平方向の長さ
-const CHUTE_TOP_Y = 2.85; // レール上端（コインを入れる位置）の床面の高さ
-const CHUTE_END_Y = 1.8; // レール下端（出口）の床面の高さ（プッシャー上のコインと距離を取る）
+const CHUTE_TOP_Y = 3.9; // レール上端（コインを入れる位置）の床面の高さ
+const CHUTE_END_Y = 2.6; // レール下端（出口）の床面の高さ（プッシャー上のコインと距離を取る）
 const CHANNEL_HW = COIN_H / 2 + 0.07; // レールの溝の幅の半分
 const RAIL_HALF_H = 0.55; // ガイドの高さの半分
 const MAX_PENDING = 3; // 投入待ちの上限
+const EXIT_MAX_SPEED = 5.5; // レールの出口を出たときの水平方向の速さの上限（台に落ちたときの勢いを決める）
 
 // レールの形は「根元から +x 方向へ下っていく」向きで作り、全体を回転させて使う
 const chuteDrop = CHUTE_TOP_Y - CHUTE_END_Y;
@@ -836,6 +837,14 @@ class Launcher {
       const dist = Math.hypot(p.x - this.pivot.x, p.z - this.pivot.z);
       if (dist > CHUTE_RUN + 0.1) {
         c.setAngularDamping(COIN_ANGULAR_DAMPING);
+        // レールは高く急にして速く転がすが、台に落ちてからの勢いは以前と同じにしたいので、
+        // 出口を出たところで水平方向の速さを抑える（落ちる向きの速さはそのまま）
+        const v = c.linvel();
+        const h = Math.hypot(v.x, v.z);
+        if (h > EXIT_MAX_SPEED) {
+          const k = EXIT_MAX_SPEED / h;
+          c.setLinvel({ x: v.x * k, y: v.y, z: v.z * k }, true);
+        }
         this.rolling.splice(i, 1);
       }
     }
@@ -854,7 +863,7 @@ class Launcher {
     credit--;
     jpPool += JP_PER_COIN; // 投入したコインの一部を JP に積み立てる
 
-    const speed = 1.5 + Math.random() * 0.3;
+    const speed = 2.5 + Math.random() * 0.3;
     const dir = chuteDirL.clone().applyQuaternion(q);
     const normal = chuteNormL.clone().applyQuaternion(q);
     // 転がる向きに合わせた回転（コインの軸 = 面の法線 × 進む向き）
