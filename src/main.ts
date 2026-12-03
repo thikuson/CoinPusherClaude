@@ -997,7 +997,7 @@ window.addEventListener("blur", () => keys.clear());
 
 // ---------------------------------------------------------------
 // デモモード（URL の末尾に ?demo）
-//   投入機の向きとコインの投入を自動で行う。手持ちが 0 になるまで続く。
+//   投入機の向きとコインの投入を自動で行う。手持ちが 0 枚の間は投入を休み、獲得で増えたら続ける。
 // ---------------------------------------------------------------
 const DEMO_DROP_INTERVAL = 0.45; // コインを投入する間隔（秒）
 const DEMO_SWING_PERIOD = 9; // 投入機が端から端へ行って戻ってくるまでの秒数
@@ -1018,10 +1018,9 @@ if (DEMO_MODE) {
 /** デモモードの自動操作（毎フレーム） */
 function updateDemo(dt: number): void {
   if (!DEMO_MODE) return;
-  if (credit <= 0 && totalPending() === 0) {
-    demoEl.textContent = "デモ終了（手持ち 0 枚）";
-    return;
-  }
+  // 手持ちが 0 枚の間は投入を休む。コインを獲得して手持ちが増えたら、そのまま続ける
+  // （右上の「デモ」の表示は変えない）
+  if (credit <= 0) return;
   demoTime += dt;
   // 投入機をゆっくり左右（奥と手前）に振る
   const s = 0.5 - 0.5 * Math.cos((demoTime / DEMO_SWING_PERIOD) * Math.PI * 2);
