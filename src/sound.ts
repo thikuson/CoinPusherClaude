@@ -8,12 +8,27 @@ const MAX_PER_SEC = 40;
 let budget = MAX_PER_SEC;
 let lastRefill = 0;
 
+// 音の設定（main.ts が設定する）。音量は 0〜10 の 11 段階で、5 のときに元の大きさ（0.5）になる
+let volumeLevel = 5;
+let soundOn = true;
+
+function masterGain(): number {
+  return soundOn ? volumeLevel / 10 : 0;
+}
+
+/** 音の ON/OFF と音量（0〜10）を設定する */
+export function setSoundSettings(on: boolean, level: number): void {
+  soundOn = on;
+  volumeLevel = Math.max(0, Math.min(10, level));
+  if (ctx && master) master.gain.setTargetAtTime(masterGain(), ctx.currentTime, 0.02);
+}
+
 /** ブラウザの制限により、ユーザー操作の後に呼んで音声を有効にする */
 export function unlockAudio(): void {
   if (!ctx) {
     ctx = new AudioContext();
     master = ctx.createGain();
-    master.gain.value = 0.5;
+    master.gain.value = masterGain();
     master.connect(ctx.destination);
   }
   if (ctx.state === "suspended") void ctx.resume();

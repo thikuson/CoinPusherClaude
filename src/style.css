@@ -37,10 +37,21 @@ canvas {
   margin-right: 8px;
 }
 
+/* 数字が変わっても枠の幅が変わらないよう、数字の欄は固定幅・右揃えにし、
+   数字はすべて同じ幅の字形（等幅数字）で表示する */
 #hud span[id] {
+  display: inline-block;
+  min-width: 6ch;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
   font-weight: bold;
   color: #ffd75a;
   margin-right: 2px;
+}
+
+#hud #onTable,
+#hud #side {
+  min-width: 4ch;
 }
 
 
@@ -139,7 +150,7 @@ canvas {
   position: fixed;
   right: 16px;
   bottom: 16px;
-  min-width: 150px;
+  width: 170px; /* 枚数が変わっても幅が変わらないよう固定する */
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -178,6 +189,7 @@ canvas {
 }
 
 #sweepBtn .cost {
+  font-variant-numeric: tabular-nums;
   font-size: 16px;
   font-weight: bold;
   color: #ffd75a;
@@ -220,6 +232,8 @@ canvas {
 
 /* 数字は右揃え、「枚」はその右に続けて置く */
 #info td.num {
+  min-width: 4ch;
+  font-variant-numeric: tabular-nums;
   text-align: right;
   padding-left: 14px;
   font-weight: bold;
@@ -251,24 +265,42 @@ canvas {
   padding-left: 14px;
 }
 
-/* 保存ボタン（画面の左下） */
-#saveBtn {
+/* 画面左下の操作ボタン（保存・一時停止・音の設定） */
+#controls {
   position: fixed;
   left: 16px;
   bottom: 16px;
-  padding: 10px 22px;
-  border-radius: 10px;
-  border: 2px solid #8fd0ff;
-  background: linear-gradient(#2a70c0, #1a3c80);
-  color: #fff;
-  font-family: inherit;
-  font-size: 16px;
-  font-weight: bold;
-  cursor: pointer;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100vw - 230px);
   z-index: 6;
 }
 
-#saveBtn:hover {
+/* 操作ボタンは、文字が変わっても幅が変わらないよう固定幅にする */
+#controls button {
+  white-space: nowrap;
+  text-align: center;
+  font-family: inherit;
+  cursor: pointer;
+  color: #fff;
+}
+
+#saveBtn {
+  width: 230px;
+  height: 44px;
+  padding: 0 8px;
+  border-radius: 10px;
+  border: 2px solid #8fd0ff;
+  background: linear-gradient(#2a70c0, #1a3c80);
+  font-size: 16px;
+  font-weight: bold;
+}
+
+#saveBtn:hover,
+#pauseBtn:hover,
+#soundGroup button:hover:not(:disabled) {
   filter: brightness(1.15);
 }
 
@@ -277,6 +309,96 @@ canvas {
   border-color: rgba(143, 208, 255, 0.35);
   color: rgba(255, 255, 255, 0.6);
   font-size: 13px;
+}
+
+#pauseBtn {
+  width: 118px;
+  height: 44px;
+  padding: 0 8px;
+  border-radius: 10px;
+  border: 2px solid #c0c0d0;
+  background: linear-gradient(#5a5a70, #33334a);
+  font-size: 15px;
+  font-weight: bold;
+}
+
+#pauseBtn.active {
+  border-color: #80ff90;
+  background: linear-gradient(#2c9a48, #17602a);
+}
+
+/* 音の設定：ON/OFF ボタンと、音量の上下ボタンをひとまとめにする */
+#soundGroup {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+}
+
+#soundGroup button {
+  padding: 6px 10px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  background: rgba(255, 255, 255, 0.12);
+  font-size: 14px;
+  font-weight: bold;
+}
+
+#soundGroup button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+#soundGroup #soundToggle {
+  width: 92px;
+}
+
+#soundGroup #soundToggle.off {
+  background: rgba(200, 40, 60, 0.6);
+}
+
+#soundGroup #volLevel {
+  width: 56px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  font-size: 13px;
+}
+
+#soundGroup.muted #volLevel {
+  opacity: 0.45;
+}
+
+/* 一時停止中の表示（操作ボタンより下に重ね、ボタンは押せるようにしておく） */
+#pauseOverlay {
+  position: fixed;
+  inset: 0;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  background: rgba(10, 5, 20, 0.55);
+  z-index: 5;
+}
+
+#pauseOverlay.on {
+  display: flex;
+}
+
+#pauseOverlay .label {
+  font-size: 80px;
+  font-weight: 900;
+  letter-spacing: 0.2em;
+  color: #fff;
+  text-shadow: 0 0 24px rgba(120, 200, 255, 0.8);
+}
+
+#pauseOverlay .hint {
+  font-size: 16px;
+  opacity: 0.85;
 }
 
 /* 保存したときなどの短いお知らせ */

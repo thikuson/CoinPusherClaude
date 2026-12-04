@@ -33,8 +33,12 @@ const SPIN_SPEED = 0.5; // 皿が回る速さ（1 秒あたりのラジアン）
 const NR = 44; // 皿の網目の、半径方向の分割数
 const NS = 176; // 皿の網目の、円周方向の分割数
 
-/** 穴の中身（数字は払い出し枚数、"JP" はジャックポット） */
-export const POCKETS: (number | "JP")[] = ["JP", 10, 30, 10, 50, 10, 30, 100];
+/**
+ * 穴の中身。A〜D はランク（払い出し枚数はレベルやフィーバーで変わるので、穴には書かない。
+ * 枚数は main.ts が決める）、"JP" はジャックポット
+ */
+export type Pocket = "JP" | "A" | "B" | "C" | "D";
+export const POCKETS: Pocket[] = ["JP", "D", "C", "D", "B", "D", "C", "A"];
 
 /** 中心からの距離 r における皿の面の高さ（皿の中心を原点とした高さ） */
 function surfaceY(r: number): number {
@@ -47,12 +51,8 @@ function holeAngle(k: number): number {
 }
 
 /** 穴のラベルの色 */
-function pocketColor(p: number | "JP"): string {
-  if (p === "JP") return "#ff3040";
-  if (p >= 100) return "#b040ff";
-  if (p >= 50) return "#ff8a00";
-  if (p >= 30) return "#30c060";
-  return "#c0c0c0";
+function pocketColor(p: Pocket): string {
+  return { JP: "#ff3040", A: "#b040ff", B: "#ff8a00", C: "#30c060", D: "#c0c0c0" }[p];
 }
 
 /**
@@ -135,7 +135,7 @@ function buildBowlMesh(): { vertices: Float32Array; indices: Uint32Array; fenceS
 }
 
 /** 穴の底に貼る、中身（枚数や JP）を書いた円い板の画像 */
-function makePocketLabel(p: number | "JP"): THREE.Texture {
+function makePocketLabel(p: Pocket): THREE.Texture {
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = 128;
   const g = canvas.getContext("2d")!;
@@ -146,7 +146,7 @@ function makePocketLabel(p: number | "JP"): THREE.Texture {
   g.fillStyle = "#fff";
   g.textAlign = "center";
   g.textBaseline = "middle";
-  g.font = `900 ${p === "JP" ? 64 : 58}px Arial Black, Arial, sans-serif`;
+  g.font = `900 ${p === "JP" ? 64 : 78}px Arial Black, Arial, sans-serif`;
   g.fillText(String(p), 64, 68);
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -155,9 +155,9 @@ function makePocketLabel(p: number | "JP"): THREE.Texture {
 
 export class JackpotBowl {
   /** 玉がどれかの穴に落ちたときに呼ばれる */
-  onResult: (pocket: number | "JP") => void = () => {};
+  onResult: (pocket: Pocket) => void = () => {};
   /** これまでの結果（開発中の確認用。穴の番号と、玉が出てから穴に入るまでの秒数） */
-  readonly history: { pocket: number | "JP"; seconds: number }[] = [];
+  readonly history: { pocket: Pocket; seconds: number }[] = [];
 
   private readonly body: RAPIER.RigidBody;
   private readonly group = new THREE.Group(); // 回る部分（皿・穴）

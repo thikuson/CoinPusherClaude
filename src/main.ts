@@ -8,13 +8,14 @@ import {
   playFanfare,
   playJackpot,
   playSweep,
+  setSoundSettings,
   playThunk,
   playWin,
   unlockAudio,
 } from "./sound";
 import { createCoinMaterials } from "./coinTexture";
-import { PAYOUTS, SYMBOL_NAMES, SlotScreen } from "./slot";
-import { JackpotBowl } from "./jackpot";
+import { PAYOUTS, STOCK_MAX, SYMBOL_NAMES, SlotScreen } from "./slot";
+import { JackpotBowl, type Pocket } from "./jackpot";
 import { GainTrails, type ScreenPoint } from "./gainTrails";
 
 // 動作モード（URL の末尾で切り替える）
@@ -310,6 +311,12 @@ const checkerSignMat = new THREE.MeshBasicMaterial({ toneMapped: false });
 let checkerHalfW = CHECKER_HALF_W_START;
 const checkerDividers: { collider: RAPIER.Collider; mesh: THREE.Mesh; side: number }[] = [];
 let checkerEdge: THREE.Mesh;
+// 台の手前の縁の色（開いているときは水色、ツメが閉じているときは暗い赤）
+const checkerEdgeMat = new THREE.MeshStandardMaterial({ color: 0x40e0ff, emissive: 0x106070, roughness: 0.4 });
+const EDGE_OPEN_COLOR = new THREE.Color(0x40e0ff);
+const EDGE_OPEN_EMISSIVE = new THREE.Color(0x106070);
+const EDGE_CLOSED_COLOR = new THREE.Color(0x602030);
+const EDGE_CLOSED_EMISSIVE = new THREE.Color(0x200008);
 let checkerSign: THREE.Mesh;
 {
   const gold = new THREE.MeshStandardMaterial({ color: 0xffd060, metalness: 0.9, roughness: 0.25 });
@@ -324,7 +331,7 @@ let checkerSign: THREE.Mesh;
   // 台の手前の縁の、チェッカーの部分に色を付ける（見た目だけ）
   const edge = new THREE.Mesh(
     new THREE.BoxGeometry(CHECKER_HALF_W_START * 2, 0.01, 0.25),
-    new THREE.MeshStandardMaterial({ color: 0x40e0ff, emissive: 0x106070, roughness: 0.4 }),
+    checkerEdgeMat,
   );
   edge.position.set(0, 0.005, FRONT_Z - 0.13);
   scene.add(edge);
@@ -366,11 +373,147 @@ function setCheckerWidth(halfW: number): void {
 let checkerFlash = 0; // チェッカーの看板を光らせる残り時間
 
 // ---------------------------------------------------------------
+// チェッカーの落ち口の内側とツメ
+//   落ち口のうち、チェッカーの部分の奥だけを光る水色にして特別感を出す。
+//   スロットの保留が満杯（4）の間は、左右からツメ（扉）が閉じてチェッカーを閉める。
+//   閉じている間に落ちたコインは、ふつうの獲得として数える（ポイントにならない）
+// ---------------------------------------------------------------
+const CHECK_PIT_TOP = -1.0; // 落ち口の内側の上の端（台の前面の下の端）
+const CHECK_PIT_BOTTOM = -2.3; // 落ち口の内側の下の端（受け皿の少し上）
+const CHECK_GATE_TIME = 0.4; // ツメが開け閉めにかかる秒数
+let checkerGate = 0; // ツメの閉まり具合（0 = 開いている、1 = 閉じている）
+const checkerPitMat = new THREE.MeshBasicMaterial({ toneMapped: false });
+const checkerPit = new THREE.Mesh(new THREE.PlaneGeometry(1, CHECK_PIT_TOP - CHECK_PIT_BOTTOM), checkerPitMat);
+const checkSignOpenTex = checkerSignMat.map!;
+let checkSignClosedTex: THREE.Texture;
+// 光る板の絵。ツメ（扉）は別の板にせず、この絵に描き込む
+// （板を前後に重ねると、コインを入れているときなどに前後の判定がちらついて水色が見えることがあるため）
+const PIT_TEX_W = 128;
+const PIT_TEX_H = 128;
+const checkerPitCanvas = document.createElement("canvas");
+checkerPitCanvas.width = PIT_TEX_W;
+checkerPitCanvas.height = PIT_TEX_H;
+const checkerPitTex = new THREE.CanvasTexture(checkerPitCanvas);
+checkerPitTex.colorSpace = THREE.SRGBColorSpace;
+let checkerPitDrawnK = -1; // 最後に描いたときの扉の閉まり具合
+
+/** 光る板の絵を描く。k は扉の閉まり具合（0 = 開いている、1 = 閉じている） */
+function drawCheckerPit(k: number): void {
+  const g = checkerPitCanvas.getContext("2d")!;
+  const W = PIT_TEX_W;
+  const H = PIT_TEX_H;
+  // 内側（上が明るく、下へ向かって濃い青になり、横じまが入る）
+  const grad = g.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, "#80f4ff");
+  grad.addColorStop(0.5, "#20a8e0");
+  grad.addColorStop(1, "#0a2a70");
+  g.fillStyle = grad;
+  g.fillRect(0, 0, W, H);
+  g.fillStyle = "rgba(255, 255, 255, 0.25)";
+  for (let y = 6; y < H; y += 16) g.fillRect(0, y, W, 3);
+  if (k <= 0) return;
+  // 左右の扉（金色の板に縦の溝）。閉じきったときは中央まで隙間なく塗る
+  const half = W / 2;
+  const w = k >= 1 ? half : Math.round(half * k);
+  const door = g.createLinearGradient(0, 0, 0, H);
+  door.addColorStop(0, "#d8c080");
+  door.addColorStop(1, "#6a5428");
+  for (const left of [true, false]) {
+    const x0 = left ? 0 : W - w;
+    g.fillStyle = door;
+    g.fillRect(x0, 0, w, H);
+    g.fillStyle = "rgba(60, 40, 10, 0.45)";
+    for (let i = 12; i < w; i += 16) g.fillRect(left ? x0 + w - i : x0 + i - 2, 0, 2, H);
+    // 扉の先端の縁
+    g.fillStyle = "#3a2a10";
+    g.fillRect(left ? x0 + w - 2 : x0, 0, 2, H);
+  }
+}
+{
+  // 内側の光る板
+  drawCheckerPit(0);
+  checkerPitDrawnK = 0;
+  checkerPitMat.map = checkerPitTex;
+  checkerPit.position.set(0, (CHECK_PIT_TOP + CHECK_PIT_BOTTOM) / 2, FRONT_Z - 0.02);
+  scene.add(checkerPit);
+
+  // ツメが閉じている間の看板（赤い「CLOSE」）
+  const c2 = document.createElement("canvas");
+  c2.width = 256;
+  c2.height = 64;
+  const g2 = c2.getContext("2d")!;
+  g2.fillStyle = "#300810";
+  g2.fillRect(0, 0, 256, 64);
+  g2.strokeStyle = "#a08040";
+  g2.lineWidth = 4;
+  g2.strokeRect(2, 2, 252, 60);
+  g2.fillStyle = "#ff4060";
+  g2.font = "900 40px Arial Black, Arial, sans-serif";
+  g2.textAlign = "center";
+  g2.textBaseline = "middle";
+  g2.fillText("CLOSE", 128, 34);
+  checkSignClosedTex = new THREE.CanvasTexture(c2);
+  checkSignClosedTex.colorSpace = THREE.SRGBColorSpace;
+}
+
+/**
+ * ツメが閉じているか。保留が満杯（4）になったときと、777 がそろったときに閉じ、
+ * 一度閉じたら、保留が 0 になる（JP 抽選も終わる）まで開かない
+ */
+let checkerLocked = false;
+
+/** チェッカーが開いているか */
+function checkerOpen(): boolean {
+  return !checkerLocked;
+}
+
+/** ツメを閉じる・開くの判断（毎フレーム） */
+function updateCheckerLock(): void {
+  if (slot.stock >= STOCK_MAX) checkerLocked = true;
+  else if (checkerLocked && slot.stock === 0 && !jp.active && jpQueue === 0) checkerLocked = false;
+}
+
+/** ツメの動きと、落ち口の内側・看板の見た目を更新する（毎フレーム） */
+function updateCheckerGate(dt: number): void {
+  updateCheckerLock();
+  const target = checkerOpen() ? 0 : 1;
+  const d = dt / CHECK_GATE_TIME;
+  // 目標と同じときは動かさない（以前は閉じきった状態で毎フレーム少し開いてしまい、すき間がちらついていた）
+  if (target > checkerGate) checkerGate = Math.min(1, checkerGate + d);
+  else if (target < checkerGate) checkerGate = Math.max(0, checkerGate - d);
+  const k = checkerGate * checkerGate * (3 - 2 * checkerGate);
+  const hw = checkerHalfW;
+  checkerPit.scale.x = hw * 2;
+  // 扉は光る板の絵に描き込む（閉まり具合が変わったときだけ描き直す）
+  const drawK = Math.round(k * 64) / 64;
+  if (drawK !== checkerPitDrawnK) {
+    drawCheckerPit(drawK);
+    checkerPitDrawnK = drawK;
+    checkerPitTex.needsUpdate = true;
+  }
+  // 台の手前の縁の水色も、閉じている間は暗い赤にする（コインのすき間から水色の線に見えないように）
+  checkerEdgeMat.color.lerpColors(EDGE_OPEN_COLOR, EDGE_CLOSED_COLOR, k);
+  checkerEdgeMat.emissive.lerpColors(EDGE_OPEN_EMISSIVE, EDGE_CLOSED_EMISSIVE, k);
+  const closed = checkerGate > 0.5;
+  const tex = closed ? checkSignClosedTex : checkSignOpenTex;
+  if (checkerSignMat.map !== tex) {
+    checkerSignMat.map = tex;
+    checkerSignMat.needsUpdate = true;
+  }
+  // 通過したときは看板と内側を点滅させ、ふだんは少し暗め
+  const flash = checkerFlash > 0 ? (Math.floor(checkerFlash * 10) % 2 ? 2.2 : 0.6) : 0.85;
+  checkerSignMat.color.setScalar(closed ? 0.85 : flash);
+  checkerPitMat.color.setScalar(!closed && checkerFlash > 0 ? (Math.floor(checkerFlash * 10) % 2 ? 1.6 : 0.9) : 1);
+}
+
+// ---------------------------------------------------------------
 // 奥の壁のスクリーン・ランプ・払い出し口（見た目だけ。当たり判定は奥の壁が受け持つ）
 // ---------------------------------------------------------------
-const SCREEN_W = 8.0; // スクリーンの横幅
-const SCREEN_H = 4.0; // スクリーンの高さ
-const SCREEN_Y = 3.8; // スクリーンの中心の高さ
+// スクリーンの上の端が払い出し口（ひさし）に隠れて文字が読みにくくならないよう、
+// 上の端をひさしから少し離す（横と縦の比は 2:1 のまま）
+const SCREEN_W = 7.4; // スクリーンの横幅
+const SCREEN_H = 3.7; // スクリーンの高さ
+const SCREEN_Y = 3.65; // スクリーンの中心の高さ
 const HOOD_BOTTOM = 6.0; // 払い出し口（ひさし）の下面の高さ
 const HOOD_DEPTH = 0.55; // 払い出し口が壁から張り出す長さ
 const PAYOUT_HALF_W = SCREEN_W / 2 - 0.4; // 払い出しでコインが落ちてくる範囲（x の絶対値）
@@ -1221,12 +1364,12 @@ function aimByPointer(ev: PointerEvent): void {
 
 renderer.domElement.addEventListener("pointerdown", (ev) => {
   unlockAudio();
-  if (DEMO_MODE || !gameStarted) return; // デモモードとタイトル画面では操作を受け付けない
+  if (DEMO_MODE || !gameStarted || paused) return; // デモモード・タイトル画面・一時停止中は操作を受け付けない
   aimByPointer(ev);
   launcher.drop();
 });
 window.addEventListener("pointermove", (ev) => {
-  if (!DEMO_MODE && gameStarted) aimByPointer(ev);
+  if (!DEMO_MODE && gameStarted && !paused) aimByPointer(ev);
 });
 
 // ---------------------------------------------------------------
@@ -1241,9 +1384,23 @@ const HANDLED_KEYS = new Set(["ArrowUp", "ArrowDown", "Space", "Enter", "NumpadE
 
 window.addEventListener("keydown", (ev) => {
   if (!gameStarted) return; // タイトル画面の間は受け付けない
-  // デバッグモード：「7」で、コインがチェッカーを 5 枚通ったのと同じ扱いにする
+  // P：一時停止と再開、M：音の ON/OFF（どちらもデモモードや一時停止中でも使える）
+  if (ev.code === "KeyP") {
+    if (!ev.repeat) setPaused(!paused);
+    return;
+  }
+  if (ev.code === "KeyM") {
+    unlockAudio();
+    if (!ev.repeat) toggleSound();
+    return;
+  }
+  if (paused) {
+    if (HANDLED_KEYS.has(ev.code)) ev.preventDefault();
+    return;
+  }
+  // デバッグモード：「F」で、コインがチェッカーを 5 枚通ったのと同じ扱いにする
   // （獲得と手持ちが 5 枚増え、スロットが 1 回分たまる）。次に回るスロットは必ず 777 がそろう
-  if (DEBUG_MODE && (ev.code === "Digit7" || ev.code === "Numpad7")) {
+  if (DEBUG_MODE && ev.code === "KeyF") {
     unlockAudio();
     if (ev.repeat) return;
     slot.forceNext(0);
@@ -1296,7 +1453,7 @@ if (DEMO_MODE) {
   demoEl.textContent = "デモ";
   document.body.appendChild(demoEl);
 } else if (DEBUG_MODE) {
-  demoEl.innerHTML = "デバッグ<small>7 キーで 777</small>";
+  demoEl.innerHTML = "デバッグ<small>F キーで 777</small>";
   demoEl.classList.add("debug");
   document.body.appendChild(demoEl);
 }
@@ -1368,8 +1525,17 @@ slot.onWin = (n, symbol) => {
     jpQueue++;
     jpDelay = JP_START_DELAY;
     startFever();
+    checkerLocked = true; // 777 がそろったらツメを閉じる
   }
 };
+
+/** JP 抽選の穴のランクごとの払い出し枚数（ゴールドラッシュ 0 回のとき） */
+const POCKET_VALUES: Record<Exclude<Pocket, "JP">, number> = { A: 100, B: 50, C: 30, D: 10 };
+
+/** JP 抽選の穴のいまの払い出し枚数（ボーナス物・スロットと同じく、ゴールドラッシュで 20% ずつ増える） */
+function pocketValue(p: Exclude<Pocket, "JP">): number {
+  return boosted(POCKET_VALUES[p]);
+}
 
 jp.onResult = (pocket) => {
   jpCamHold = JP_CAM_HOLD;
@@ -1383,9 +1549,9 @@ jp.onResult = (pocket) => {
     playJackpot();
     startFever();
   } else {
-    const n = pocket * mul;
+    const n = pocketValue(pocket) * mul;
     payoutLeft += n;
-    slot.announce(`${n} 枚 獲得！`, `JP 抽選の結果${feverNote}`, 3);
+    slot.announce(`${n} 枚 獲得！`, `JP 抽選 ${pocket} ランク${feverNote}`, 3);
     playFanfare();
   }
 };
@@ -1630,7 +1796,7 @@ function sweepCost(): number {
 
 /** いまゴールドラッシュできるか（投入待ちのコインの分は、もう使ったものとして数える） */
 function canSweep(): boolean {
-  return gameStarted && !sweep && usableCredit() - launcher.pending >= sweepCost();
+  return gameStarted && !paused && !sweep && usableCredit() - launcher.pending >= sweepCost();
 }
 
 /** ゴールドラッシュを始める */
@@ -1836,6 +2002,11 @@ function updateInfo(): void {
   ];
   // スロットの払い出し枚数（図柄ごと）
   rows.push(head("スロット"), ...PAYOUTS.map((p, i) => row(`${SYMBOL_NAMES[i]} そろい`, boosted(p))));
+  // JP 抽選の穴（ランク）ごとの払い出し枚数
+  rows.push(
+    head("JP 抽選"),
+    ...(["A", "B", "C", "D"] as const).map((r) => row(`${r} ランク`, pocketValue(r))),
+  );
   const stage = `LEVEL ${levelOf(sweepCount)}`;
   const html = `<div class="stage">${stage}</div><table>${rows.join("")}</table>`;
   if (html === infoState) return;
@@ -1866,6 +2037,7 @@ interface SaveData {
   feverLeft: number;
   specialUnlocked: boolean;
   pusherPhase: number;
+  checkerLocked?: boolean; // 古い保存データにはない
   coins: number[][]; // [x, y, z, qx, qy, qz, qw]
   items: { kind: number; pos: Vec3Arr | null; rot: QuatArr | null }[];
 }
@@ -1887,7 +2059,6 @@ function readSave(): SaveData | null {
 function saveBlockedReason(): string | null {
   if (jp.active) return "JP 抽選中";
   if (sweep) return `${SWEEP_NAME}中`;
-  if (slot.busy) return "スロット回転中";
   return null;
 }
 
@@ -1904,10 +2075,12 @@ function saveGame(): boolean {
     jpQueue,
     payoutLeft,
     checkerPoints,
-    stock: slot.stock,
+    // リールが回っている途中なら、その回の分を保留に戻して保存する（つづきからで回し直す）
+    stock: Math.min(STOCK_MAX, slot.stock + (slot.spinning ? 1 : 0)),
     feverLeft,
     specialUnlocked,
     pusherPhase,
+    checkerLocked,
     coins: coins.map((c) => {
       const t = c.translation();
       const q = c.rotation();
@@ -1958,17 +2131,112 @@ function loadGame(data: SaveData): void {
   slot.stock = data.stock;
   feverLeft = data.feverLeft;
   specialUnlocked = data.specialUnlocked;
+  checkerLocked = data.checkerLocked ?? false;
   pusherPhase = data.pusherPhase;
   pusherBody.setTranslation({ x: 0, y: PUSHER_TOP / 2, z: pusherFrontZ(pusherPhase) - PUSHER_HALF_D }, true);
   applyStage();
 }
 
-// 保存ボタン（画面の左下）
+// ---------------------------------------------------------------
+// 画面左下の操作ボタン（保存・一時停止・音の設定）
+// ---------------------------------------------------------------
+const controlsEl = document.createElement("div");
+controlsEl.id = "controls";
+controlsEl.className = "gameUi";
+document.body.appendChild(controlsEl);
+
+// 保存ボタン（デモモードにはない）
 const saveBtn = document.createElement("button");
 saveBtn.id = "saveBtn";
-saveBtn.className = "gameUi";
 saveBtn.textContent = "保存";
-if (!DEMO_MODE) document.body.appendChild(saveBtn);
+if (!DEMO_MODE) controlsEl.appendChild(saveBtn);
+
+// 一時停止（すべてのモードで使える。P キーでも切り替えられる）
+let paused = false;
+const pauseBtn = document.createElement("button");
+pauseBtn.id = "pauseBtn";
+controlsEl.appendChild(pauseBtn);
+const pauseOverlay = document.createElement("div");
+pauseOverlay.id = "pauseOverlay";
+pauseOverlay.innerHTML = `<div class="label">PAUSE</div><div class="hint">「再開」ボタンか P キーで続きから遊べます</div>`;
+document.body.appendChild(pauseOverlay);
+
+function setPaused(p: boolean): void {
+  paused = p;
+  pauseBtn.textContent = paused ? "▶ 再開" : "❚❚ 一時停止";
+  pauseBtn.classList.toggle("active", paused);
+  pauseOverlay.classList.toggle("on", paused);
+  keys.clear(); // 押しっぱなしの矢印キーが再開後に残らないようにする
+  updateSweepButton();
+}
+setPaused(false);
+pauseBtn.addEventListener("click", () => {
+  unlockAudio();
+  setPaused(!paused);
+});
+
+// 音の設定（ON/OFF と音量 0〜10）。この端末のブラウザーに覚えておく
+const SOUND_KEY = "coinPusherClaude.sound.v1";
+let soundOn = true;
+let soundLevel = 5;
+try {
+  const saved = JSON.parse(localStorage.getItem(SOUND_KEY) ?? "null") as { on: boolean; level: number } | null;
+  if (saved) {
+    soundOn = !!saved.on;
+    soundLevel = Math.max(0, Math.min(10, Math.round(saved.level)));
+  }
+} catch {
+  // 読めないときは最初の設定のまま
+}
+const soundGroup = document.createElement("div");
+soundGroup.id = "soundGroup";
+soundGroup.innerHTML =
+  `<button id="soundToggle"></button>` +
+  `<button id="volDown" title="音量を下げる">−</button>` +
+  `<span id="volLevel"></span>` +
+  `<button id="volUp" title="音量を上げる">＋</button>`;
+controlsEl.appendChild(soundGroup);
+const soundToggle = soundGroup.querySelector<HTMLButtonElement>("#soundToggle")!;
+const volDown = soundGroup.querySelector<HTMLButtonElement>("#volDown")!;
+const volUp = soundGroup.querySelector<HTMLButtonElement>("#volUp")!;
+const volLevelEl = soundGroup.querySelector<HTMLSpanElement>("#volLevel")!;
+
+function applySound(): void {
+  setSoundSettings(soundOn, soundLevel);
+  soundToggle.textContent = soundOn ? "🔊 音 ON" : "🔇 音 OFF";
+  soundToggle.title = "M キーでも切り替えられます";
+  soundToggle.classList.toggle("off", !soundOn);
+  volLevelEl.textContent = `音量 ${soundLevel}`;
+  volDown.disabled = soundLevel <= 0;
+  volUp.disabled = soundLevel >= 10;
+  soundGroup.classList.toggle("muted", !soundOn);
+  try {
+    localStorage.setItem(SOUND_KEY, JSON.stringify({ on: soundOn, level: soundLevel }));
+  } catch {
+    // 保存できなくても、この場の設定としては使える
+  }
+}
+applySound();
+function toggleSound(): void {
+  soundOn = !soundOn;
+  applySound();
+}
+soundToggle.addEventListener("click", () => {
+  unlockAudio();
+  toggleSound();
+});
+volDown.addEventListener("click", () => {
+  unlockAudio();
+  soundLevel--;
+  applySound();
+});
+volUp.addEventListener("click", () => {
+  unlockAudio();
+  soundLevel++;
+  // 音量を上げたときは、音が出ている状態にする
+  soundOn = true;
+  applySound();
+});
 const toastEl = document.createElement("div");
 toastEl.id = "toast";
 document.body.appendChild(toastEl);
@@ -2082,7 +2350,8 @@ function stepPhysics(): void {
         if (!warmingUp) {
           won++;
           credit++;
-          const viaChecker = Math.abs(p.x) < checkerHalfW;
+          // ツメが閉じている間は、チェッカーの部分から落ちてもふつうの獲得になる
+          const viaChecker = Math.abs(p.x) < checkerHalfW && checkerOpen();
           if (viaChecker) {
             // チェッカーの看板を光らせ、専用の音を鳴らす（ポイントは光が CHECK に着いたときに加える）
             checkerFlash = 1.0;
@@ -2130,6 +2399,8 @@ if (import.meta.env.DEV) {
       checkerPoints,
       sweepCount,
       stage: stageLevel(),
+      checkerLocked,
+      checkerGate,
       feverLeft,
       bonusItems: bonusItems.map((b) => (b.body ? { name: b.kind.name, ...b.body.translation() } : null)),
     }),
@@ -2196,12 +2467,14 @@ function frame(now: number): void {
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
 
-  // タイトル画面の間は、物理を止めて描画だけ行う
-  if (gameStarted) {
+  // タイトル画面と一時停止の間は、物理を止めて描画だけ行う
+  if (gameStarted && !paused) {
     applyKeyTurn(dt);
     updateDemo(dt);
     acc += dt;
   }
+  // 一時停止の間は、スロットや光の軌跡などの動きも止める
+  const animDt = paused ? 0 : dt;
   let steps = 0;
   while (acc >= STEP && steps < 6) {
     stepPhysics();
@@ -2215,7 +2488,7 @@ function frame(now: number): void {
   for (const b of bonusItems) b.syncMesh();
   syncSweepMesh();
   jp.syncMesh();
-  updateCamera(dt);
+  updateCamera(animDt);
   for (const l of launchers) l.syncMesh();
 
   for (let i = 0; i < coins.length; i++) {
@@ -2230,20 +2503,21 @@ function frame(now: number): void {
   coinMesh.instanceMatrix.needsUpdate = true;
 
   slot.payoutLeft = payoutLeft;
-  slot.jpPool = Math.floor(jpPool);
+  // スクリーンの JP の枚数は、フィーバー中は実際に払い出す 2 倍の枚数で出す
+  slot.jpPool = Math.floor(jpPool) * feverMultiplier();
+  slot.jpFever = feverLeft > 0;
   slot.hold = jp.active || jpQueue > 0;
   slot.jpChance = jp.active;
-  slot.update(dt);
-  // チェッカーの看板：通過したときは点滅し、ふだんは少し暗め
-  checkerFlash = Math.max(0, checkerFlash - dt);
-  checkerSignMat.color.setScalar(checkerFlash > 0 ? (Math.floor(checkerFlash * 10) % 2 ? 2.2 : 0.6) : 0.85);
+  slot.update(animDt);
+  checkerFlash = Math.max(0, checkerFlash - animDt);
+  updateCheckerGate(animDt);
   updateLamps(now / 1000);
   updateFever(now / 1000);
   updateInfo();
   updateSaveButton();
 
   launchGainTrails();
-  gainTrails.update(dt);
+  gainTrails.update(animDt);
   updateHud();
   updateSweepButton();
   renderer.render(scene, camera);

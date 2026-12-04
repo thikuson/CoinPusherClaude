@@ -126,8 +126,10 @@ export class SlotScreen {
   checkerPoints = 0;
   /** スロットを 1 回回すのに必要なチェッカーのポイント（main.ts が設定する） */
   checkerNeeded = 5;
-  /** JP の枚数（main.ts が設定する） */
+  /** JP の枚数（main.ts が設定する。フィーバー中は 2 倍にした枚数） */
   jpPool = 0;
+  /** フィーバー中か（JP の枚数の横に「×2」を出す。main.ts が設定する） */
+  jpFever = false;
   /** true の間は新しくスロットを回さない（JP 抽選中など。main.ts が設定する） */
   hold = false;
   /** JP 抽選の玉が皿の上を回っている間 true（main.ts が設定する） */
@@ -172,9 +174,12 @@ export class SlotScreen {
     return "idle";
   }
 
-  /** スロットが回っている途中か（保存してよいかの判断に使う） */
-  get busy(): boolean {
-    return this.phase !== "idle";
+  /**
+   * リールが回っている途中（結果がまだ決まっていない）か。
+   * 保存するときは、この回の分を保留に戻して保存する
+   */
+  get spinning(): boolean {
+    return this.phase === "spin" || this.phase === "reach";
   }
 
   /** 画面に大きくお知らせを出す */
@@ -448,7 +453,7 @@ export class SlotScreen {
     g.textAlign = "right";
     g.font = `900 30px ${FONT}`;
     g.fillStyle = "#ff6080";
-    g.fillText(`JP ${this.jpPool} 枚`, W - 24, 44);
+    g.fillText(`JP ${this.jpPool} 枚${this.jpFever ? "（×2）" : ""}`, W - 24, 44);
   }
 
   private renderReels(): void {
