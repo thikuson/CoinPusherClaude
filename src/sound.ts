@@ -11,6 +11,7 @@ let lastRefill = 0;
 // 音の設定（main.ts が設定する）。音量は 0〜10 の 11 段階で、5 のときに元の大きさ（0.5）になる
 let volumeLevel = 5;
 let soundOn = true;
+let audioPaused = false; // 一時停止中か（鳴っている途中の音も含めて止める）
 
 function masterGain(): number {
   return soundOn ? volumeLevel / 10 : 0;
@@ -31,7 +32,15 @@ export function unlockAudio(): void {
     master.gain.value = masterGain();
     master.connect(ctx.destination);
   }
-  if (ctx.state === "suspended") void ctx.resume();
+  if (ctx.state === "suspended" && !audioPaused) void ctx.resume();
+}
+
+/** 一時停止のときに、鳴っている途中の音も含めてすべての音を止める（再開すると続きから鳴る） */
+export function setAudioPaused(p: boolean): void {
+  audioPaused = p;
+  if (!ctx) return;
+  if (p) void ctx.suspend();
+  else void ctx.resume();
 }
 
 function takeBudget(): boolean {

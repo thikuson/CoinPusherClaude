@@ -521,3 +521,156 @@ body.titleMode #fever {
   text-align: center;
   opacity: 0.85;
 }
+
+/* 一時停止中は、画面の文字の点滅や流れる模様などの動きもすべて止める */
+body.paused *,
+body.paused *::before,
+body.paused *::after {
+  animation-play-state: paused !important;
+  transition: none !important;
+}
+
+/* 目押しのボタン（ゴールドラッシュのボタンの上） */
+#manualBtn {
+  position: fixed;
+  right: 16px;
+  bottom: 120px;
+  width: 170px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 2px solid #8fe8ff;
+  background: linear-gradient(#2a90c0, #18507a);
+  color: #fff;
+  font-family: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 0 14px rgba(80, 200, 255, 0.55);
+  z-index: 6;
+}
+
+#manualBtn:hover:not(:disabled) {
+  filter: brightness(1.15);
+}
+
+#manualBtn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+#manualBtn.stop {
+  border-color: #ffe060;
+  background: linear-gradient(#e08020, #a03010);
+  box-shadow: 0 0 18px rgba(255, 200, 60, 0.75);
+}
+
+#manualBtn:disabled {
+  background: rgba(30, 40, 55, 0.85);
+  border-color: rgba(143, 232, 255, 0.3);
+  box-shadow: none;
+  cursor: default;
+  color: rgba(255, 255, 255, 0.5);
+}
+
+#manualBtn .title {
+  font-size: 18px;
+  font-weight: bold;
+  letter-spacing: 0.08em;
+}
+
+#manualBtn .sub {
+  font-size: 12px;
+}
+
+#manualBtn .count {
+  font-size: 11px;
+  opacity: 0.8;
+}
+
+/* 手持ちが 0 枚のときの残り秒数の表示（画面上の中央） */
+#zeroWarn {
+  position: fixed;
+  top: 110px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 20px;
+  border-radius: 10px;
+  background: rgba(120, 10, 30, 0.85);
+  border: 2px solid #ff8090;
+  font-size: 18px;
+  font-weight: bold;
+  white-space: nowrap;
+  pointer-events: none;
+  display: none;
+  z-index: 6;
+}
+
+#zeroWarn.on {
+  display: block;
+}
+
+/* コンティニューとゲームオーバーの画面 */
+#dialog {
+  position: fixed;
+  inset: 0;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  background: rgba(10, 5, 20, 0.7);
+  z-index: 9;
+}
+
+#dialog.on {
+  display: flex;
+}
+
+#dialog .label {
+  font-size: 72px;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  color: #ffd75a;
+  text-shadow: 0 0 24px rgba(255, 200, 60, 0.8);
+}
+
+#dialog .label.over {
+  color: #ff5060;
+  text-shadow: 0 0 24px rgba(255, 60, 80, 0.8);
+}
+
+#dialog .text {
+  font-size: 18px;
+  line-height: 1.7;
+  text-align: center;
+}
+
+#dialog .buttons {
+  display: flex;
+  gap: 24px;
+}
+
+#dialog button {
+  min-width: 180px;
+  padding: 12px 24px;
+  border-radius: 14px;
+  border: 2px solid #ffd75a;
+  background: linear-gradient(#e0402a, #9c1a28);
+  color: #fff;
+  font-family: inherit;
+  font-size: 22px;
+  font-weight: bold;
+  letter-spacing: 0.1em;
+  cursor: pointer;
+}
+
+#dialog button:hover {
+  filter: brightness(1.15);
+}
+
+#dialog #continueNo {
+  border-color: #c0c0d0;
+  background: linear-gradient(#5a5a70, #33334a);
+}

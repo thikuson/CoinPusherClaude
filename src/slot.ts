@@ -6,6 +6,10 @@
 // ・左と右が同じ図柄で止まると「リーチ」になり、中央のリールがゆっくり回る。
 // ・3 つそろうと、図柄に応じた枚数のコインが払い出し口から落ちてくる（払い出しの処理は main.ts）。
 // ・7 がそろうと、払い出しに加えて JP 抽選（クルーン。処理は jackpot.ts）に進む。
+// ・目押し：リールが回り始めてすぐの間に、保留を 1 つ使うと「目押し」になる。
+//   リールがゆっくり回り、左 → 中央 → 右の順に、自分のタイミングで止められる。
+//   次に止まるリールは、枠を光らせ、上に「▼」を出して知らせる。
+//   このときは抽選をせず、止まった図柄がそろえば当たりになる。
 //
 // 画面は Canvas に描き、それを 3D のスクリーンに貼り付ける。
 
@@ -40,6 +44,13 @@ const REACH_SPEED = 4.5; // リーチ中の中央リールの速さ
 const BRAKE_DIST = 2.5; // 止め始めてから止まるまでに進む図柄の数
 const REACH_BRAKE_DIST = 3;
 const BACK_S = 1.0; // 止まるときに少し行き過ぎて戻る量
+const MANUAL_SPEED = 7; // 目押しのときのリールの速さ（1 秒あたりの図柄の数）
+// 回り始めてから左のリールが止まり始めるまでの秒数。
+// 目押しに切り替えられる（保留が残っている）ときは、ボタンを押す時間を取れるよう 2 倍に長くする
+const FIRST_STOP_TIME = 1.2;
+const MANUAL_WINDOW = FIRST_STOP_TIME * 2; // 目押しに切り替えられる秒数（この後に左のリールが止まり始める）
+const MANUAL_TIMEOUT = 10; // 目押しで、この秒数押さなければ次のリールを自動で止める
+const MANUAL_ORDER = [0, 1, 2]; // 目押しで止めるリールの順番（左 → 中央 → 右）
 
 function easeOutBack(t: number): number {
   const c3 = BACK_S + 1;
@@ -69,6 +80,16 @@ class Reel {
     this.speed = SPIN_SPEED;
   }
 
+  /** いま中央の線に向かってくる図柄で、すぐに止める（目押し） */
+  stopNow(): void {
+    // 押した瞬間の位置からすぐに減速を始める（いったん回し続けると、近すぎる位置を通り過ぎてしまうため）
+    this.target = Math.ceil(this.pos + 0.15);
+    this.from = this.pos;
+    this.t = 0;
+    this.dur = ((BACK_S + 3) * (this.target - this.from)) / Math.max(this.speed, 1);
+    this.state = "brake";
+  }
+
   /** 図柄の並びの stripIndex 番目が中央の線に来るように止める */
   stopAt(stripIndex: number, brakeDist: number): void {
     const n = this.strip.length;
@@ -93,7 +114,7 @@ class Reel {
       }
     } else if (this.state === "brake") {
       this.t += dt;
-      const k = Math.min(1, this.t / this.dur);
+      const k = this.dur > 0 ? Math.min(1, this.t / this.dur) : 1; // 念のため、時間が 0 以下ならすぐ止める
       this.pos = this.from + (this.target - this.from) * easeOutBack(k);
       if (k >= 1) {
         this.pos = this.target;
@@ -156,6 +177,10 @@ export class SlotScreen {
   private reach = false;
   private lastWin = 0;
   private forced: number | null = null; // 開発用：次の抽選結果を固定する図柄
+  private manual = false; // 目押し中か
+  private firstStopAt = 0; // 左のリールを止め始めた時刻（回り始めからの秒数）
+  private manualStep = 0; // 目押しで、次に止めるのが MANUAL_ORDER の何番目か
+  private manualIdle = 0; // 目押しで、最後にリールを止めてからの秒数
 
   constructor() {
     const canvas = document.createElement("canvas");
@@ -168,7 +193,8 @@ export class SlotScreen {
   }
 
   get lampMode(): LampMode {
-    if (this.phase === "win" || this.announceLeft > 0 || this.jpChance) return "win";
+    // 目押し中は、お知らせが待っていても、ランプは目押しの進み具合に合わせる
+    if (this.phase === "win" || (this.announceLeft > 0 && !this.manualActive) || this.jpChance) return "win";
     if (this.phase === "reach") return "reach";
     if (this.phase === "spin") return "spin";
     return "idle";
@@ -180,6 +206,53 @@ export class SlotScreen {
    */
   get spinning(): boolean {
     return this.phase === "spin" || this.phase === "reach";
+  }
+
+  /** いま目押しに切り替えられるか（回り始めてすぐの間で、保留が残っているとき） */
+  get canStartManual(): boolean {
+    return this.phase === "spin" && !this.manual && this.phaseTime < MANUAL_WINDOW && this.stock > 0;
+  }
+
+  /** 左のリールが止まり始める時刻（回り始めからの秒数）。目押しに切り替えられるときは長めに待つ */
+  private firstStopTime(): number {
+    return this.stock > 0 ? MANUAL_WINDOW : FIRST_STOP_TIME;
+  }
+
+  /** 目押しの途中か（S キーでリールを止められる） */
+  get manualActive(): boolean {
+    return this.manual && (this.phase === "spin" || this.phase === "reach");
+  }
+
+  /**
+   * S キー（目押しボタン）を押したとき。
+   * 回り始めてすぐなら保留を 1 つ使って目押しに切り替え、目押し中なら次のリールを止める。
+   * 何かできたら true を返す
+   */
+  pressStop(): boolean {
+    if (this.canStartManual) {
+      this.stock--;
+      this.manual = true;
+      this.manualStep = 0;
+      this.manualIdle = 0;
+      this.reach = false;
+      this.winSymbol = -1;
+      for (const r of this.reels) r.speed = MANUAL_SPEED;
+      playReach();
+      return true;
+    }
+    if (this.manualActive && this.manualStep < MANUAL_ORDER.length) {
+      this.manualStopNext();
+      return true;
+    }
+    return false;
+  }
+
+  /** 目押しで、次のリールを止める */
+  private manualStopNext(): void {
+    const i = MANUAL_ORDER[this.manualStep++];
+    this.stopIssued[i] = true;
+    this.reels[i].stopNow();
+    this.manualIdle = 0;
   }
 
   /** 画面に大きくお知らせを出す */
@@ -249,6 +322,7 @@ export class SlotScreen {
 
   private startSpin(): void {
     this.stock--;
+    this.manual = false;
     this.draw();
     this.reels.forEach((r) => r.start());
     this.stopIssued = [false, false, false];
@@ -260,7 +334,9 @@ export class SlotScreen {
   update(dt: number): void {
     this.time += dt;
     this.phaseTime += dt;
-    this.announceLeft = Math.max(0, this.announceLeft - dt);
+    // 目押し中は大きなお知らせ（ボーナス物のゲット・ゴールドラッシュなど）を出さずに待たせ、
+    // 目押しが終わってから表示する（目押しの邪魔をしないため）
+    if (!this.manualActive) this.announceLeft = Math.max(0, this.announceLeft - dt);
     this.noticeLeft = Math.max(0, this.noticeLeft - dt);
     const t = this.phaseTime;
 
@@ -271,11 +347,22 @@ export class SlotScreen {
 
       case "spin":
       case "reach": {
-        // 左 → 右 → 中央の順に止める
-        if (t >= 1.0 && !this.stopIssued[0]) this.issueStop(0, BRAKE_DIST);
-        if (t >= 1.5 && !this.stopIssued[2]) this.issueStop(2, BRAKE_DIST);
+        if (this.manual) {
+          this.updateManual(dt);
+          break;
+        }
+        // 左 → 右 → 中央の順に止める（目押しに切り替えられる間は、長めに待ってから止め始める）
+        if (!this.stopIssued[0]) {
+          if (t >= this.firstStopTime()) {
+            this.issueStop(0, BRAKE_DIST);
+            this.firstStopAt = t;
+          }
+          break;
+        }
+        const t0 = this.firstStopAt; // 左のリールを止め始めた時刻。右と中央はここから順に止める
+        if (t >= t0 + 0.5 && !this.stopIssued[2]) this.issueStop(2, BRAKE_DIST);
         if (!this.reach) {
-          if (t >= 2.0 && !this.stopIssued[1]) this.issueStop(1, BRAKE_DIST);
+          if (t >= t0 + 1.0 && !this.stopIssued[1]) this.issueStop(1, BRAKE_DIST);
         } else if (this.phase === "spin") {
           // 左右が止まったらリーチ
           if (this.reels[0].state === "stopped" && this.reels[2].state === "stopped") {
@@ -312,6 +399,21 @@ export class SlotScreen {
     this.texture.needsUpdate = true;
   }
 
+  /** 目押し中の進行：しばらく押さなければ自動で止め、左と中央がそろったらリーチにする */
+  private updateManual(dt: number): void {
+    this.manualIdle += dt;
+    const allIssued = this.manualStep >= MANUAL_ORDER.length;
+    if (!allIssued && this.manualIdle >= MANUAL_TIMEOUT) this.manualStopNext();
+    if (this.phase === "spin" && this.reels[0].state === "stopped" && this.reels[1].state === "stopped") {
+      if (this.reels[0].centerSymbol() === this.reels[1].centerSymbol()) {
+        this.phase = "reach";
+        this.phaseTime = 0;
+        this.reach = true;
+        playReach();
+      }
+    }
+  }
+
   private issueStop(i: number, dist: number): void {
     this.stopIssued[i] = true;
     this.reels[i].stopAt(this.stops[i], dist);
@@ -319,6 +421,11 @@ export class SlotScreen {
 
   private finishSpin(): void {
     this.phaseTime = 0;
+    if (this.manual) {
+      // 目押しは、止まった図柄がそろっていれば当たり
+      const [a, b, c] = this.reels.map((r) => r.centerSymbol());
+      this.winSymbol = a === b && b === c ? a : -1;
+    }
     if (this.winSymbol >= 0) {
       this.phase = "win";
       this.lastWin = this.payoutBoost(PAYOUTS[this.winSymbol]);
@@ -331,6 +438,7 @@ export class SlotScreen {
   }
 
   private toIdle(): void {
+    this.manual = false;
     this.phase = "idle";
     this.phaseTime = 0;
   }
@@ -404,7 +512,7 @@ export class SlotScreen {
     if (this.phase === "win") this.renderWin(blink);
     if (this.phase === "miss" && this.reach) this.renderBanner("ざんねん…", "#9ab", 0.75);
     if (this.jpChance && this.phase !== "win") this.renderBanner("JP チャンス！ 玉の行方に注目！", blink ? "#ff6080" : "#ffe060", 0.9);
-    if (this.announceLeft > 0) this.renderAnnounce(blink);
+    if (this.announceLeft > 0 && !this.manualActive) this.renderAnnounce(blink);
   }
 
   private renderAnnounce(blink: boolean): void {
@@ -440,6 +548,12 @@ export class SlotScreen {
       g.fillStyle = blink ? "#ffec40" : "#ff5040";
       g.fillText("リーチ！", 0, 0);
       g.restore();
+    } else if (this.manualActive) {
+      // 目押し中は、リールに集中できるよう文字を出さない（止めるリールは枠の光で示す）
+    } else if (this.canStartManual) {
+      g.font = `900 40px ${FONT}`;
+      g.fillStyle = blink ? "#ffffff" : "#40e0ff";
+      g.fillText("S キーで目押し（保留 1 つ使う）", W / 2, 44);
     } else if (this.noticeLeft > 0) {
       g.font = `900 46px ${FONT}`;
       g.fillStyle = blink ? "#ffffff" : "#40e0ff";
@@ -496,8 +610,29 @@ export class SlotScreen {
       g.fillRect(x0, top, reelW, bottom - top);
       g.restore();
 
-      // 枠（リーチ中の中央リールは赤く光らせる）
-      const hot = this.phase === "reach" && i === 1;
+      // 目押し中は、次に止まるリールの枠を水色に光らせ、上に「▼」を出す
+      if (this.manualActive && MANUAL_ORDER[this.manualStep] === i) {
+        const on = Math.floor(this.time * 6) % 2 === 0;
+        g.save();
+        g.shadowColor = "#40e8ff";
+        g.shadowBlur = 24;
+        g.lineWidth = 12;
+        g.strokeStyle = on ? "#40e8ff" : "#ffffff";
+        g.beginPath();
+        g.roundRect(x0 - 4, top - 4, reelW + 8, bottom - top + 8, 16);
+        g.stroke();
+        g.restore();
+        g.fillStyle = on ? "#40e8ff" : "#ffffff";
+        g.beginPath();
+        g.moveTo(cx - 16, top - 20);
+        g.lineTo(cx + 16, top - 20);
+        g.lineTo(cx, top - 6);
+        g.closePath();
+        g.fill();
+        return;
+      }
+      // 枠（リーチ中の、最後に止まるリールは赤く光らせる。目押しでは右、ふつうは中央）
+      const hot = this.phase === "reach" && i === (this.manual ? 2 : 1);
       g.lineWidth = hot ? 8 : 6;
       g.strokeStyle = hot ? (Math.floor(this.time * 10) % 2 ? "#ff3030" : "#ffe040") : "#c9a030";
       g.beginPath();
