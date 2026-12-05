@@ -149,8 +149,6 @@ export class SlotScreen {
   checkerNeeded = 5;
   /** JP の枚数（main.ts が設定する。フィーバー中は 2 倍にした枚数） */
   jpPool = 0;
-  /** フィーバー中か（JP の枚数の横に「×2」を出す。main.ts が設定する） */
-  jpFever = false;
   /** true の間は新しくスロットを回さない（JP 抽選中など。main.ts が設定する） */
   hold = false;
   /** JP 抽選の玉が皿の上を回っている間 true（main.ts が設定する） */
@@ -567,7 +565,7 @@ export class SlotScreen {
     g.textAlign = "right";
     g.font = `900 30px ${FONT}`;
     g.fillStyle = "#ff6080";
-    g.fillText(`JP ${this.jpPool} 枚${this.jpFever ? "（×2）" : ""}`, W - 24, 44);
+    g.fillText(`JP ${this.jpPool} 枚`, W - 24, 44);
   }
 
   private renderReels(): void {

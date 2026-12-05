@@ -54,6 +54,24 @@ canvas {
   min-width: 4ch;
 }
 
+/* 台の上のコインが上限（1000 枚）のときは「MAX」と出し、赤く点滅させて目立たせる。
+   「枚」は見えなくするが、場所は残して枠の幅を変えない */
+#hud .item.max {
+  background: rgba(150, 20, 20, 0.85);
+  border-color: #ff6050;
+  animation: hudMaxBlink 0.6s steps(2, jump-none) infinite alternate;
+}
+#hud .item.max #onTable {
+  color: #fff;
+}
+#hud .item.max .unit {
+  visibility: hidden;
+}
+@keyframes hudMaxBlink {
+  from { box-shadow: 0 0 0 rgba(255, 80, 60, 0); }
+  to { box-shadow: 0 0 14px rgba(255, 80, 60, 0.9); }
+}
+
 
 #loading {
   position: fixed;

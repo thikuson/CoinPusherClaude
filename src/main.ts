@@ -29,7 +29,9 @@ const DEMO_MODE = urlParams.has("demo");
 // ---------------------------------------------------------------
 // 台の寸法など（単位はゲーム内の長さ。コインの直径がおよそ 1）
 // ---------------------------------------------------------------
-const TABLE_HALF_W = 7; // 台の横幅の半分
+// 台の横幅の半分。以前の 7 から、左右それぞれコイン 1 枚分（直径 0.84）狭めてある
+// （台が広いと押し出すのに多くのコインが要り、はじめから遊ぶとコンティニューが必要になりやすかったため）
+const TABLE_HALF_W = 7 - 0.84;
 const FRONT_Z = 5.2; // 台の手前の端（ここから落ちると受け皿へ）。下の段にコインを多く蓄えられるよう、縦に長めにしてある
 const PUSHER_TOP = 0.8; // プッシャー上面の高さ
 // プッシャーの下面の高さ。台の上面（y = 0）より下まで伸ばして、プッシャーと台の間にすき間を作らない
@@ -59,9 +61,9 @@ const CHECKER_POINTS = 5; // スロットを 1 回回すのに必要なポイン
 
 // サイド落ち（下の段の左右の端にある落とし口。ここから落ちたコインは獲得にならない）
 // 落とし口は長方形で、斜めになった左右の壁に沿うように傾けて置く
-const SIDE_GAP_W = 1.2; // 落とし口の幅（壁から内側へ。コインの直径の 1.4 倍ほど）
-const SIDE_GAP_Z0 = 1.2; // 落とし口の奥の端のおおよその位置（壁の上での z）
-const SIDE_GAP_LEN = 2.8; // 落とし口の長さ（壁に沿った向き）
+const SIDE_GAP_W = 1.0; // 落とし口の幅（壁から内側へ。コインの直径の 1.2 倍ほど。台の横幅を狭めた分、サイド落ちが増えすぎないよう狭くする）
+const SIDE_GAP_Z0 = 1.4; // 落とし口の奥の端のおおよその位置（壁の上での z。短くした分、真ん中の位置が変わらないよう少し手前にずらす）
+const SIDE_GAP_LEN = 2.4; // 落とし口の長さ（壁に沿った向き。台の横幅を狭めた分、サイド落ちが増えすぎないよう短くする）
 
 // ボーナス物（下の段に置いてある宝箱・ボール・フィギュア・コインの束）
 const CHEST_HALF: [number, number, number] = [0.6, 0.32, 0.4]; // 宝箱の大きさ（半分）
@@ -84,8 +86,8 @@ const SWEEP_START_Z = WALL_Z + SWEEP_HALF[2] + 0.02; // バーが現れる位置
 const SWEEP_END_Z = PUSHER_FRONT_MAX + 0.3; // バーが止まる位置（プッシャーがいちばん手前に来たときの前面より先）
 
 // JP（ジャックポット）
-const JP_BASE = 300; // JP の最初の枚数（JP が出たらこの枚数に戻る。ステージが上がると増える）
-const JP_BASE_PER_STAGE = 50; // ステージが 1 つ上がるごとに増える JP の最初の枚数
+const JP_BASE = 150; // JP の最初の枚数（JP が出たらこの枚数に戻る。ステージが上がると増える）
+const JP_BASE_PER_STAGE = 25; // ステージが 1 つ上がるごとに増える JP の最初の枚数（最初の枚数に対する増え方の割合は以前と同じ）
 
 // ステージ：ゴールドラッシュ（一掃）の回数で上がり、台が少しずつ変化する
 // 台が変わるのは偶数のレベル（2・4・6…）になったときだけ。この段数で最終ステージ（LEVEL 24）になる
@@ -133,7 +135,8 @@ scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
 // 正面の斜め上から見下ろすカメラ
 const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
 // ふだんのカメラの位置と注視点（JP 抽選中は皿の方へ寄せる。updateCamera を参照）
-const CAM_NORMAL = { position: new THREE.Vector3(0, 16, 23.5), target: new THREE.Vector3(0, 1.6, -1.5) };
+// （台の横幅を狭めた分、少し近づけて台を大きく見せる）
+const CAM_NORMAL = { position: new THREE.Vector3(0, 15.2, 22), target: new THREE.Vector3(0, 1.85, -1.5) };
 camera.position.copy(CAM_NORMAL.position);
 camera.lookAt(CAM_NORMAL.target);
 
@@ -1212,35 +1215,82 @@ function spawnCoin(
 }
 
 // 最初から台の上に並べておくコイン
-const COIN_FILL_X = TABLE_HALF_W - 0.7; // 並べる範囲（x の絶対値）
+// 最初に台に置くコイン。毎回ちがう形になるよう、決まった枚数を無造作に（ランダムな位置・向き・重なりで）置く
+const START_COINS_LOWER = 205; // 下の段（プッシャーの前）に置く枚数（落ち着かせる間に 10 枚ほど落ちるので、残りが以前のきれいに並べた置き方より 35 枚ほど多くなるようにする）
+const START_COINS_UPPER = 67; // 上の段（プッシャーの上）に置く枚数（以前より 15 枚多い）
+const START_MAX_LAYERS = 3; // 重ねて置くときの最大の段数
 {
-  // 平らに置いたコインの向き。表裏と模様の向きはばらばらにする
-  const flat = () =>
+  const placed: { x: number; y: number; z: number }[] = [];
+  const minDist2 = (COIN_R * 2 + 0.03) ** 2; // 同じ高さのコインどうしが重ならない距離（の 2 乗）
+  const layerH = COIN_H + 0.03; // 1 段ごとの高さ
+
+  /**
+   * (x, z) にコインを置ける高さを探す。下の段から順に、重なるコインがない段を選ぶ。
+   * maxLayers 段まで埋まっていたら null を返す
+   */
+  const findLayer = (x: number, z: number, baseY: number, maxLayers: number): number | null => {
+    for (let layer = 0; layer < maxLayers; layer++) {
+      const y = baseY + layer * layerH;
+      const hit = placed.some((p) => Math.abs(p.y - y) < layerH * 0.5 && (p.x - x) ** 2 + (p.z - z) ** 2 < minDist2);
+      if (!hit) return y;
+    }
+    return null;
+  };
+
+  /** 少し傾けた、表裏と模様の向きがばらばらの向き（無造作に置いた感じを出す） */
+  const messy = () =>
     new THREE.Quaternion().setFromEuler(
-      new THREE.Euler(Math.random() < 0.5 ? 0 : Math.PI, Math.random() * Math.PI * 2, 0, "YXZ"),
+      new THREE.Euler(
+        (Math.random() < 0.5 ? 0 : Math.PI) + (Math.random() - 0.5) * 0.25,
+        Math.random() * Math.PI * 2,
+        (Math.random() - 0.5) * 0.25,
+        "YXZ",
+      ),
     );
-  const jitter = () => (Math.random() - 0.5) * 0.1;
-  const pitch = COIN_R * 2 + 0.05; // 並べる間隔
-  // 台の上（2 段。上の段は半分ずらす）
-  for (let layer = 0; layer < 2; layer++) {
-    const off = layer * pitch * 0.5;
-    for (let x = -COIN_FILL_X + off; x <= COIN_FILL_X; x += pitch) {
-      for (let z = PUSHER_FRONT_MIN + 0.6 + off; z <= FRONT_Z - 0.3; z += pitch) {
-        // サイド落ちの落とし口の上と、ボーナス物の下には置かない
-        // 斜めの壁より外側にも置かない
-        const overGap = overSideGap(x, z, COIN_R) || Math.abs(x) > wallX(z) - COIN_R - 0.05;
-        const underBonus = Math.abs(x - BONUS_START.x) < 1.0 && Math.abs(z - BONUS_START.z) < 0.8;
-        if (overGap || underBonus) continue;
-        spawnCoin({ x: x + jitter(), y: COIN_H / 2 + 0.01 + layer * (COIN_H + 0.02), z: z + jitter() }, flat());
-      }
+
+  /** 範囲内のランダムな位置に count 枚置く（置けない位置は選び直す） */
+  const scatter = (
+    count: number,
+    pick: () => { x: number; z: number } | null,
+    baseY: number,
+    maxLayers: number,
+  ) => {
+    let done = 0;
+    for (let tries = 0; done < count && tries < count * 40; tries++) {
+      const p = pick();
+      if (!p) continue;
+      const y = findLayer(p.x, p.z, baseY, maxLayers);
+      if (y === null) continue;
+      placed.push({ x: p.x, y, z: p.z });
+      spawnCoin({ x: p.x, y: y + 0.01, z: p.z }, messy());
+      done++;
     }
-  }
-  // プッシャーの上
-  for (let x = -COIN_FILL_X; x <= COIN_FILL_X; x += pitch) {
-    for (let z = WALL_Z + COIN_R + 0.05; z <= PUSHER_FRONT_MIN - COIN_R; z += pitch) {
-      spawnCoin({ x: x + jitter(), y: PUSHER_TOP + COIN_H / 2 + 0.02, z: z + jitter() }, flat());
-    }
-  }
+  };
+  const rand = (a: number, b: number) => a + Math.random() * (b - a);
+
+  // 下の段：プッシャーの前から手前の端まで。落とし口の上・斜めの壁の外・ボーナス物の下には置かない
+  scatter(
+    START_COINS_LOWER,
+    () => {
+      const z = rand(PUSHER_FRONT_MIN + 0.5, FRONT_Z - 0.3);
+      const x = rand(-wallX(z) + COIN_R + 0.05, wallX(z) - COIN_R - 0.05);
+      if (overSideGap(x, z, COIN_R)) return null;
+      if (Math.abs(x - BONUS_START.x) < 1.0 && Math.abs(z - BONUS_START.z) < 0.8) return null;
+      return { x, z };
+    },
+    COIN_H / 2,
+    START_MAX_LAYERS,
+  );
+  // 上の段：プッシャーの上（奥の壁からプッシャーのいちばん奥の位置まで）
+  scatter(
+    START_COINS_UPPER,
+    () => ({
+      x: rand(-TABLE_HALF_W + COIN_R + 0.1, TABLE_HALF_W - COIN_R - 0.1),
+      z: rand(WALL_Z + COIN_R + 0.05, PUSHER_FRONT_MIN - COIN_R),
+    }),
+    PUSHER_TOP + COIN_H / 2 + 0.01,
+    2,
+  );
 }
 
 // ---------------------------------------------------------------
@@ -1539,12 +1589,17 @@ function usableCredit(): number {
 }
 const wonEl = document.getElementById("won")!;
 const onTableEl = document.getElementById("onTable")!;
+const onTableItemEl = document.getElementById("onTableItem")!;
 const sideEl = document.getElementById("side")!;
 function updateHud(): void {
   // 光の軌跡が飛んでいる途中のコインは、着いたときに数字へ反映する
   creditEl.textContent = String(usableCredit());
   wonEl.textContent = String(won - gainInFlight);
-  onTableEl.textContent = String(coins.length);
+  // 上限（MAX_COINS）に達している間は「MAX」と出す（投入と払い出しが止まっていることがわかるように）。
+  // 1 枚でも減ったら、すぐに枚数の表示に戻す
+  const full = coins.length >= MAX_COINS;
+  onTableEl.textContent = full ? "MAX" : String(coins.length);
+  onTableItemEl.classList.toggle("max", full);
   sideEl.textContent = String(sideLost - sideInFlight);
 }
 
@@ -1582,13 +1637,13 @@ window.addEventListener("pointermove", (ev) => {
 
 // ---------------------------------------------------------------
 // キーボード操作
-//   ↑：投入機が奥（画面の上）の方へ向く（最大 72 度）
-//   ↓：投入機が手前の方へ戻る（最小 12 度）
+//   ↑ / ←：投入機が奥（画面の上）の方へ向く（最大 72 度）
+//   ↓ / →：投入機が手前の方へ戻る（最小 12 度）
 //   スペース / エンター：コインを 1 枚投入する
 // ---------------------------------------------------------------
 const keys = new Set<string>();
-const KEY_TURN: Record<string, number> = { ArrowUp: 1, ArrowDown: -1 };
-const HANDLED_KEYS = new Set(["ArrowUp", "ArrowDown", "Space", "Enter", "NumpadEnter"]);
+const KEY_TURN: Record<string, number> = { ArrowUp: 1, ArrowLeft: 1, ArrowDown: -1, ArrowRight: -1 };
+const HANDLED_KEYS = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space", "Enter", "NumpadEnter"]);
 
 window.addEventListener("keydown", (ev) => {
   if (!gameStarted) return; // タイトル画面の間は受け付けない
@@ -1692,9 +1747,11 @@ function updateDemo(dt: number): void {
   }
 }
 
-/** ↑ / ↓ を押し続けている間、投入機の向きを変える */
+/** ↑← / ↓→ を押し続けている間、投入機の向きを変える */
 function applyKeyTurn(dt: number): void {
-  const dir = (keys.has("ArrowUp") ? 1 : 0) - (keys.has("ArrowDown") ? 1 : 0);
+  const up = keys.has("ArrowUp") || keys.has("ArrowLeft");
+  const down = keys.has("ArrowDown") || keys.has("ArrowRight");
+  const dir = (up ? 1 : 0) - (down ? 1 : 0);
   if (dir !== 0) setLauncherAim(launcherTargetAim + dir * AIM_KEY_SPEED * dt);
 }
 
@@ -1746,28 +1803,28 @@ slot.onWin = (n, symbol) => {
 };
 
 /** JP 抽選の穴のランクごとの払い出し枚数（ゴールドラッシュ 0 回のとき） */
-const POCKET_VALUES: Record<Exclude<Pocket, "JP">, number> = { A: 100, B: 50, C: 30, D: 10 };
+const POCKET_VALUES: Record<Exclude<Pocket, "JP">, number> = { A: 80, B: 40, C: 20, D: 10 };
 
 /** JP 抽選の穴のいまの払い出し枚数（ボーナス物・スロットと同じく、ゴールドラッシュで 20% ずつ増える） */
 function pocketValue(p: Exclude<Pocket, "JP">): number {
   return boosted(POCKET_VALUES[p]);
 }
 
+// JP 抽選の払い出しは、フィーバー中でも 2 倍にしない
+// （JP 抽選は 777 がそろってフィーバーが始まった直後に行うので、2 倍にすると払い出しが多くなりすぎるため）
 jp.onResult = (pocket) => {
   jpCamHold = JP_CAM_HOLD;
-  const mul = feverMultiplier();
-  const feverNote = mul > 1 ? `（フィーバー ×${mul}）` : "";
   if (pocket === "JP") {
-    const n = Math.floor(jpPool) * mul;
+    const n = Math.floor(jpPool);
     payoutLeft += n;
     jpPool = jpBase();
-    slot.announce("JACKPOT!!", `+${n} 枚${feverNote}`, 7);
+    slot.announce("JACKPOT!!", `+${n} 枚`, 7);
     playJackpot();
     startFever();
   } else {
-    const n = pocketValue(pocket) * mul;
+    const n = pocketValue(pocket);
     payoutLeft += n;
-    slot.announce(`${n} 枚 獲得！`, `JP 抽選 ${pocket} ランク${feverNote}`, 3);
+    slot.announce(`${n} 枚 獲得！`, `JP 抽選 ${pocket} ランク`, 3);
     playFanfare();
   }
 };
@@ -2130,7 +2187,7 @@ function updateManualButton(): void {
 // 1 段ごとに、少しずつ次のように変わる
 //   ・プッシャーが速くなる（1 往復 3.2 秒 → 2.6 秒）
 //   ・チェッカーが広がる（幅 1.8 → 2.8）
-//   ・JP の最初の枚数が増える（300 枚 → 900 枚）
+//   ・JP の最初の枚数が増える（150 枚 → 450 枚）
 //   ・台の枠と背景の色が変わる（赤 → 紫 → 青 → 緑 → 金）
 // ---------------------------------------------------------------
 const BG_COLOR = scene.background as THREE.Color;
@@ -2174,7 +2231,7 @@ function applyStage(): void {
 
 // ---------------------------------------------------------------
 // フィーバー：777 がそろったときと JP が出たときに始まる 30 秒間。
-// サイドの落とし口にふたがされ、払い出し（スロット・JP 抽選・ボーナス物）が 2 倍になる
+// サイドの落とし口にふたがされ、払い出し（スロット・ボーナス物）が 2 倍になる（JP 抽選は 2 倍にしない）
 // ---------------------------------------------------------------
 let feverLeft = 0; // フィーバーの残り秒数
 const feverEl = document.createElement("div");
@@ -2367,19 +2424,33 @@ function saveGame(): boolean {
 }
 
 /** 保存した状態を読み込み、台の上をその状態に置き換える */
+/** (x, z) が、いまの台の左右の壁の内側か（コイン 1 枚分の余裕を見る） */
+function insideTable(x: number, z: number): boolean {
+  return Math.abs(x) < wallX(z) - COIN_R;
+}
+
 function loadGame(data: SaveData): void {
   for (const c of coins) world.removeRigidBody(c);
   coins.length = 0;
   for (const b of bonusItems) b.dispose();
   bonusItems.length = 0;
 
+  // 台の横幅を狭める前に保存したデータでは、いまの台の外（壁の中）にあるコインやボーナス物がある。
+  // コインは失わないよう払い出しの残りに加えて、スクリーンの上から出し直す。
+  // ボーナス物は払い出し口から落とし直す
+  let outside = 0;
   for (const c of data.coins) {
+    if (!insideTable(c[0], c[2])) {
+      outside++;
+      continue;
+    }
     spawnCoin({ x: c[0], y: c[1], z: c[2] }, new THREE.Quaternion(c[3], c[4], c[5], c[6]));
   }
   for (const it of data.items) {
     const kind = ALL_KINDS[it.kind];
     if (!kind) continue;
-    const pos = it.pos ? { x: it.pos[0], y: it.pos[1], z: it.pos[2] } : null;
+    const inside = it.pos && insideTable(it.pos[0], it.pos[2]);
+    const pos = it.pos && inside ? { x: it.pos[0], y: it.pos[1], z: it.pos[2] } : null;
     const rot = it.rot ? { x: it.rot[0], y: it.rot[1], z: it.rot[2], w: it.rot[3] } : undefined;
     bonusItems.push(new BonusItem(kind, pos, rot));
   }
@@ -2389,7 +2460,7 @@ function loadGame(data: SaveData): void {
   sweepCount = data.sweepCount;
   jpPool = data.jpPool;
   jpQueue = data.jpQueue;
-  payoutLeft = data.payoutLeft;
+  payoutLeft = data.payoutLeft + outside;
   checkerPoints = data.checkerPoints;
   slot.checkerPoints = checkerPoints;
   slot.stock = data.stock;
@@ -2864,9 +2935,7 @@ function frame(now: number): void {
   coinMesh.instanceMatrix.needsUpdate = true;
 
   slot.payoutLeft = payoutLeft;
-  // スクリーンの JP の枚数は、フィーバー中は実際に払い出す 2 倍の枚数で出す
-  slot.jpPool = Math.floor(jpPool) * feverMultiplier();
-  slot.jpFever = feverLeft > 0;
+  slot.jpPool = Math.floor(jpPool);
   slot.hold = jp.active || jpQueue > 0;
   slot.jpChance = jp.active;
   slot.update(animDt);
