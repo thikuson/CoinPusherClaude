@@ -20,7 +20,7 @@ import { JackpotBowl, type Pocket } from "./jackpot";
 import { GainTrails, type ScreenPoint } from "./gainTrails";
 
 // 動作モード（URL の末尾で切り替える）
-//   ?debug：「F」キーで、チェッカーを 5 枚通ったのと同じ扱いになり、スロットが回って 777 がそろう
+//   ?debug：数字キーで効果をすぐに起こす（1 または F：777、2：ゴールドラッシュ、3：ビッグウェーブ、4：ゴッド・ストーム）
 //   ?demo ：投入機の向きとコインの投入を自動で行う（操作は受け付けない）
 const urlParams = new URLSearchParams(location.search);
 const DEBUG_MODE = urlParams.has("debug");
@@ -1698,9 +1698,20 @@ window.addEventListener("keydown", (ev) => {
     if (HANDLED_KEYS.has(ev.code)) ev.preventDefault();
     return;
   }
-  // デバッグモード：「F」で、コインがチェッカーを 5 枚通ったのと同じ扱いにする
+  // デバッグモード：確かめるまでに時間のかかる効果を、数字キーですぐに起こす
+  //   1（または F）：777、2：ゴールドラッシュ、3：ビッグウェーブ、4：ゴッド・ストーム
+  if (DEBUG_MODE && /^(Digit|Numpad)[234]$/.test(ev.code)) {
+    unlockAudio();
+    if (ev.repeat || halted) return;
+    const n = ev.code.slice(-1);
+    if (n === "2") startDebugSweep();
+    else if (n === "3") startDebugWave();
+    else startDebugGrand();
+    return;
+  }
+  // 1（または F）：コインがチェッカーを 5 枚通ったのと同じ扱いにする
   // （獲得と手持ちが 5 枚増え、スロットが 1 回分たまる）。次に回るスロットは必ず 777 がそろう
-  if (DEBUG_MODE && ev.code === "KeyF") {
+  if (DEBUG_MODE && (ev.code === "Digit1" || ev.code === "Numpad1" || ev.code === "KeyF")) {
     unlockAudio();
     if (ev.repeat) return;
     slot.forceNext(0);
@@ -1765,7 +1776,7 @@ if (DEMO_MODE) {
   demoEl.textContent = "デモ";
   document.body.appendChild(demoEl);
 } else if (DEBUG_MODE) {
-  demoEl.innerHTML = "デバッグ<small>F キーで 777</small>";
+  demoEl.innerHTML = "デバッグ<small>1：777　2：ゴールドラッシュ　3：ビッグウェーブ　4：ゴッド・ストーム</small>";
   demoEl.classList.add("debug");
   document.body.appendChild(demoEl);
 }
@@ -2112,7 +2123,8 @@ const SWEEP_NAME = "ゴールドラッシュ"; // 画面に出す名前（ここ
 let sweepCount = 0; // ゴールドラッシュをした回数
 /** ゴールドラッシュの進み具合（null なら動いていない） */
 // grand が true のときは、全段一掃（ゴッド・ストーム）の前半（上の段を押し出す部分）として動かす
-let sweep: { body: RAPIER.RigidBody; time: number; grand: boolean } | null = null;
+// debug が true のときは、デバッグ用（2 キー）として動かす（手持ちを使わず、レベルも上がらない）
+let sweep: { body: RAPIER.RigidBody; time: number; grand: boolean; debug?: boolean } | null = null;
 // 光って見えるよう、照明の影響を受けない材質にする
 const sweepMat = new THREE.MeshBasicMaterial({ color: 0xff8a20, transparent: true, opacity: 0, toneMapped: false });
 const sweepMesh = new THREE.Mesh(new THREE.BoxGeometry(...SWEEP_HALF.map((v) => v * 2) as [number, number, number]), sweepMat);
@@ -2148,6 +2160,25 @@ function startSweep(): void {
   updateSweepButton();
 }
 
+/** デバッグ用（2 キー）のゴールドラッシュ。手持ちを使わず、レベルも上げずに、上の段を押し出すだけ */
+function startDebugSweep(): void {
+  if (debugEventBusy()) return;
+  const body = world.createRigidBody(
+    RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, SWEEP_Y, SWEEP_START_Z),
+  );
+  world.createCollider(RAPIER.ColliderDesc.cuboid(...SWEEP_HALF).setFriction(0.05), body);
+  sweep = { body, time: 0, grand: false, debug: true };
+  sweepMesh.visible = true;
+  slot.announce(`${SWEEP_NAME}！`, "デバッグ（レベルは上がりません）", 2.5);
+  playSweep();
+  updateSweepButton();
+}
+
+/** デバッグ用のキーで一掃を始められない状態か（ほかの一掃の途中など） */
+function debugEventBusy(): boolean {
+  return !gameStarted || halted || !!sweep || !!wave || grandActive;
+}
+
 /** ゴールドラッシュのバーを動かす（物理の 1 ステップごと） */
 function stepSweep(): void {
   if (!sweep) return;
@@ -2159,11 +2190,16 @@ function stepSweep(): void {
   if (sweep.time >= SWEEP_FADE * 2 + SWEEP_MOVE_TIME) {
     world.removeRigidBody(sweep.body);
     const grand = sweep.grand;
+    const debug = sweep.debug ?? false;
     sweep = null;
     sweepMesh.visible = false;
     if (grand) {
       // 全段一掃の後半：続けて下の段のバーを出す（レベルは上がらない）
       startWave(0, true);
+      return;
+    }
+    if (debug) {
+      updateSweepButton();
       return;
     }
     const added = addBonusItem();
@@ -2245,7 +2281,7 @@ function checkWave(): void {
 }
 
 /** ビッグウェーブを始める（reached は達した獲得枚数） */
-function startWave(reached: number, grand = false): void {
+function startWave(reached: number, grand = false, debug = false): void {
   // バーはプッシャーの中（前面のすぐ奥）に出す。コインと重なった位置に出すと、
   // 重なりを解こうとしてコインが大きくはじき飛ばされるため
   const startZ = pusherFrontZ(pusherPhase) - WAVE_HALF_D - 0.03;
@@ -2261,9 +2297,16 @@ function startWave(reached: number, grand = false): void {
   // 全段一掃の後半では、獲得枚数を前半の始まりから数える
   wave = { body, collider, time: 0, wonAtStart: grand ? grandWonAtStart : won, startZ, moveTime, grand };
   waveMesh.visible = true;
-  if (!grand) slot.announce(`${WAVE_NAME}！`, `獲得 ${reached.toLocaleString()} 枚達成`, 3);
+  if (debug) slot.announce(`${WAVE_NAME}！`, "デバッグ", 3);
+  else if (!grand) slot.announce(`${WAVE_NAME}！`, `獲得 ${reached.toLocaleString()} 枚達成`, 3);
   playSweep();
   updateSweepButton();
+}
+
+/** デバッグ用（3 キー）のビッグウェーブ。獲得枚数に関係なく起こす（次に起きる獲得枚数は変えない） */
+function startDebugWave(): void {
+  if (debugEventBusy()) return;
+  startWave(0, false, true);
 }
 
 /** ビッグウェーブのバーを動かす（物理の 1 ステップごと） */
@@ -2341,8 +2384,11 @@ function checkGrand(): void {
   startGrand();
 }
 
-/** 全段一掃を始める（まず上の段のバーを出す） */
-function startGrand(): void {
+/**
+ * 全段一掃を始める（まず上の段のバーを出す）
+ * @param debug デバッグ用（4 キー）か。「？？？」が残っていても起こし、解放もしない（本来の 1 回は残る）
+ */
+function startGrand(debug = false): void {
   if (sweep || wave) return;
   grandActive = true;
   grandWonAtStart = won;
@@ -2352,9 +2398,15 @@ function startGrand(): void {
   world.createCollider(RAPIER.ColliderDesc.cuboid(...SWEEP_HALF).setFriction(0.05), body);
   sweep = { body, time: 0, grand: true };
   sweepMesh.visible = true;
-  slot.announce(`${GRAND_NAME}！！`, "すべての ？？？ を解放！ 台の上を一掃", 5);
+  slot.announce(`${GRAND_NAME}！！`, debug ? "デバッグ" : "すべての ？？？ を解放！ 台の上を一掃", 5);
   playJackpot();
   updateSweepButton();
+}
+
+/** デバッグ用（4 キー）のゴッド・ストーム */
+function startDebugGrand(): void {
+  if (debugEventBusy()) return;
+  startGrand(true);
 }
 
 /** 全段一掃のバーの色：虹色に回しながら、細かく脈打たせる */
