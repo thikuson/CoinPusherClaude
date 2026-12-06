@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
-import RAPIER from "@dimforge/rapier3d-compat";
+import RAPIER from "@dimforge/rapier3d-simd-compat";
 import {
   playBallRelease,
   playChecker,
@@ -51,7 +51,10 @@ const WALL_RESTITUTION = 0.55; // 奥の壁の跳ね返りの強さ（壁に当�
 const COIN_R = 0.42; // コインの半径
 const COIN_H = 0.08; // コインの厚さ
 const MAX_COINS = 1000; // 同時に存在できるコインの上限
-const STEP = 1 / 120; // 物理演算の 1 ステップの時間
+// 物理演算の 1 ステップの時間。コインが 1000 枚あっても軽く動くよう、描画 1 回につき 1 ステップにする
+// （以前は 1/120 で 2 ステップずつ計算していたが、枚数が多いと処理が追いつかなかった）
+const STEP = 1 / 60;
+const MAX_STEPS_PER_FRAME = 3; // 1 回の描画で追いつきのために計算するステップの上限
 const START_CREDIT = DEMO_MODE ? 300 : 100; // 最初の手持ち枚数（デモモードは長く見られるよう多めにする。下の段を長くした分、台が埋まるまでに多くのコインが要るので 300 枚にする）
 
 // チェッカー（台の手前の落ち口の中央。ここを通って受け皿に落ちたコインでポイントがたまる）
@@ -164,6 +167,8 @@ window.addEventListener("resize", () => {
 // 重力は現実より強めにして、コインの動きをきびきびさせる
 const world = new RAPIER.World({ x: 0, y: -30, z: 0 });
 world.timestep = STEP;
+// 衝突の計算の繰り返し回数（標準は 4）。2 にしても積み重なりの見た目はほぼ変わらず、処理が約 25% 軽くなる
+world.integrationParameters.numSolverIterations = 2;
 const eventQueue = new RAPIER.EventQueue(true);
 
 /** 動かない箱（台・壁）を物理と描画の両方に追加する */
@@ -1181,6 +1186,9 @@ const coins: RAPIER.RigidBody[] = [];
 const COIN_FRICTION = 0.55; // 摩擦
 const COIN_RESTITUTION = 0.03; // 跳ね返り
 const COIN_ANGULAR_DAMPING = 2.0; // 回転の減衰（着地した後に転がり続けにくくする）
+// すり抜け防止の精密な判定（CCD）は重いので、この速さを超えて動いているコインだけに使う
+const CCD_SPEED = 2.5;
+const CCD_CHECK_INTERVAL = 4; // 何ステップごとに、コインの速さを見て CCD の有無を切り替えるか
 
 /**
  * コインを 1 枚追加する
@@ -1768,7 +1776,7 @@ let jpPool = JP_BASE; // JP の枚数（端数は積み立て途中）
 let jpQueue = 0; // JP 抽選の待ち回数
 let jpDelay = 0;
 
-const jp = new JackpotBowl(world, scene, new THREE.Vector3(0, 7.35, -7.6));
+const jp = new JackpotBowl(world.gravity, scene, new THREE.Vector3(0, 7.35, -7.6));
 
 // JP 抽選中は、カメラを皿の正面へ寄せて、玉の動きがよく見えるようにする
 const JP_CAM = jp.cameraPose(7);
@@ -2947,6 +2955,7 @@ function showTitle(): void {
 let pusherPhase = 0; // プッシャーの往復の進み具合（0〜1）
 let pusherPeriod = PUSHER_PERIOD_START; // プッシャーが 1 往復する秒数（ステージで変わる）
 let warmingUp = true; // 最初の安定化中は音を鳴らさず、得点も数えない
+let ccdTick = 0; // CCD の切り替えを確かめるタイミングを数える
 
 function stepPhysics(): void {
   pusherPhase = (pusherPhase + STEP / pusherPeriod) % 1;
@@ -2981,6 +2990,16 @@ function stepPhysics(): void {
       playClink(rel / 6, b1.isFixed() || b2.isFixed() ? 0.8 : 1);
     }
   });
+
+  // 速く動いているコインだけ CCD を有効にする（台の上で押されているだけのコインには使わない）
+  ccdTick = (ccdTick + 1) % CCD_CHECK_INTERVAL;
+  if (ccdTick === 0) {
+    for (const c of coins) {
+      const v = c.linvel();
+      const fast = v.x * v.x + v.y * v.y + v.z * v.z > CCD_SPEED * CCD_SPEED;
+      if (fast !== c.isCcdEnabled()) c.enableCcd(fast);
+    }
+  }
 
   // 台から落ちたコインを片付ける
   for (let i = coins.length - 1; i >= 0; i--) {
@@ -3037,6 +3056,16 @@ if (import.meta.env.DEV) {
     /** 指定した秒数だけ物理演算を一気に進める */
     simulate: (sec: number) => {
       for (let i = 0; i < sec / STEP; i++) stepPhysics();
+    },
+    /** 処理の重さを確かめるため、下の段の上空からコインを n 枚まとめて落とす */
+    drop: (n: number) => {
+      const q = new THREE.Quaternion();
+      for (let i = 0; i < n; i++) {
+        const z = PUSHER_FRONT_MAX + 0.6 + Math.random() * (FRONT_Z - 1.4 - PUSHER_FRONT_MAX);
+        const w = wallX(z) - COIN_R - 0.1;
+        q.setFromEuler(new THREE.Euler((Math.random() - 0.5) * 0.4, Math.random() * 6.3, (Math.random() - 0.5) * 0.4));
+        spawnCoin({ x: (Math.random() * 2 - 1) * w, y: 2 + Math.random() * 1.5, z }, q);
+      }
     },
     stats: () => ({
       credit,
@@ -3151,12 +3180,15 @@ function frame(now: number): void {
   const animDt = paused || halted ? 0 : dt;
   animTime += animDt;
   let steps = 0;
-  while (acc >= STEP && steps < 6) {
+  // 描画の間隔は 1/60 秒ちょうどにはならず少し揺れるので、少し足りないときも 1 ステップ進める
+  // （そうしないと、ステップが 0 回と 2 回のフレームが交互に出て、動きがカクつく）
+  while (acc >= STEP * 0.8 && steps < MAX_STEPS_PER_FRAME) {
     stepPhysics();
     acc -= STEP;
     steps++;
   }
-  if (steps === 6) acc = 0; // 処理が追いつかないときは遅れを捨てる
+  // 処理が追いつかないときは遅れを捨てる（追いつこうとして余計に重くなり、さらに遅れるのを防ぐ）
+  if (steps === MAX_STEPS_PER_FRAME) acc = 0;
 
   const pp = pusherBody.translation();
   pusherMesh.position.set(pp.x, pp.y, pp.z);

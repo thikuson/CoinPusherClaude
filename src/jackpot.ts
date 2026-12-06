@@ -13,7 +13,7 @@
 // 皿は正面（カメラ側）へ少し傾けてあり、ゆっくり回っている。
 
 import * as THREE from "three";
-import RAPIER from "@dimforge/rapier3d-compat";
+import RAPIER from "@dimforge/rapier3d-simd-compat";
 
 const BOWL_R = 2.4; // 皿の半径（穴の外側に、玉が回る広い走路を取る）
 const RING_R = 1.3; // 穴が並ぶ円の半径（溝の位置）
@@ -30,6 +30,9 @@ const BALL_R = 0.2; // 玉の半径
 const BALL_GRAVITY_SCALE = 0.35;
 const TILT = THREE.MathUtils.degToRad(20); // 正面への傾き
 const SPIN_SPEED = 0.5; // 皿が回る速さ（1 秒あたりのラジアン）
+// 皿と玉の物理演算の 1 ステップの時間。台のコインより細かく刻む
+// （粗いと、速い玉がふちの壁に当たったときに大きく上へはじかれ、皿の外へ飛び出してしまう）
+const BOWL_STEP = 1 / 240;
 const NR = 44; // 皿の網目の、半径方向の分割数
 const NS = 176; // 皿の網目の、円周方向の分割数
 
@@ -165,6 +168,11 @@ export class JackpotBowl {
   private readonly q = new THREE.Quaternion();
   private readonly qInv = new THREE.Quaternion();
   private angle = 0;
+  /**
+   * 皿と玉だけの物理世界。台のコインとは触れ合わないので、台とは別に細かい刻みで計算する
+   * （台はコインが多くても軽く動くよう粗い刻みにしているため）
+   */
+  private readonly world: RAPIER.World;
   private ball: RAPIER.RigidBody | null = null;
   private readonly ballMesh: THREE.Mesh;
   private ballTime = 0;
@@ -173,11 +181,14 @@ export class JackpotBowl {
   /** 穴に収まった玉の位置（皿と一緒に回る座標で）。null なら収まった玉はない */
   private restingLocal: THREE.Vector3 | null = null;
 
+  /** @param gravity 重力（台と同じものを渡す） */
   constructor(
-    private readonly world: RAPIER.World,
+    gravity: { x: number; y: number; z: number },
     scene: THREE.Scene,
     readonly center: THREE.Vector3,
   ) {
+    const world = new RAPIER.World(gravity);
+    this.world = world;
     const { vertices, indices, fenceStart } = buildBowlMesh();
 
     // 物理：回る皿（プログラムで回すキネマティックな物体）
@@ -424,12 +435,19 @@ export class JackpotBowl {
     this.qInv.copy(this.q).invert();
   }
 
-  /** 物理の 1 ステップごとに呼ぶ */
+  /** 台の物理の 1 ステップごとに呼ぶ。dt を細かく分けて、皿と玉の物理を計算する */
   step(dt: number): void {
+    const n = Math.max(1, Math.round(dt / BOWL_STEP));
+    this.world.timestep = dt / n;
+    for (let i = 0; i < n; i++) this.substep(dt / n);
+  }
+
+  private substep(dt: number): void {
     // 皿は時計回りに回す（上から見て）。玉は反対向きに転がし始めるので、行き来しながら穴を探す
     this.angle -= SPIN_SPEED * dt;
     this.updateRotation();
     this.body.setNextKinematicRotation(this.q);
+    this.world.step();
 
     const ball = this.ball;
     if (!ball) return;
