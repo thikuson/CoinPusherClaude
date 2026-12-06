@@ -725,3 +725,377 @@ body.paused *::after {
   border-color: #c0c0d0;
   background: linear-gradient(#5a5a70, #33334a);
 }
+
+/* レール固定のボタン（目押しのボタンの上）。OFF は灰色、ON は緑色 */
+#lockBtn {
+  position: fixed;
+  right: 16px;
+  bottom: 206px;
+  width: 170px;
+  height: 56px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  border-radius: 12px;
+  border: 2px solid #c0c0d0;
+  background: linear-gradient(#5a5a70, #33334a);
+  color: #fff;
+  font-family: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  z-index: 6;
+}
+
+#lockBtn.on {
+  border-color: #80ff90;
+  background: linear-gradient(#2c9a48, #17602a);
+  box-shadow: 0 0 12px rgba(100, 255, 140, 0.45);
+}
+
+#lockBtn:hover {
+  filter: brightness(1.15);
+}
+
+#lockBtn:active {
+  transform: scale(0.96);
+}
+
+#lockBtn .title {
+  font-size: 16px;
+  font-weight: bold;
+  letter-spacing: 0.04em;
+}
+
+#lockBtn .sub {
+  font-size: 11px;
+  opacity: 0.85;
+}
+
+/* 左上の「手持ち」の枠：投入できる（1 枚以上ある）ときは黄色、0 枚のときは灰色 */
+#hud .item.ready {
+  background: linear-gradient(rgba(240, 176, 48, 0.92), rgba(176, 96, 16, 0.92));
+  border-color: #ffe8a0;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+}
+#hud .item.ready #credit {
+  color: #fff;
+}
+#hud .item.empty {
+  background: rgba(80, 80, 92, 0.85);
+  border-color: rgba(200, 200, 215, 0.5);
+}
+#hud .item.empty #credit {
+  color: rgba(255, 255, 255, 0.6);
+}
+
+/* ボタンを素早く 2 回押しても、画面が拡大されないようにする */
+button {
+  touch-action: manipulation;
+}
+
+/* マウスを主に使う端末（PC）では、レール固定のボタンを出さない
+   （固定が効くのはタッチ操作だけ。main.ts の canAimBy を参照） */
+@media (hover: hover) and (pointer: fine) {
+  #lockBtn {
+    display: none;
+  }
+}
+
+/* タッチ操作の端末（スマホ・タブレット）では、キーボードの案内を出さない */
+@media (hover: none) and (pointer: coarse) {
+  .key {
+    display: none;
+  }
+}
+
+/* ---------------------------------------------------------------
+   狭い画面（スマホ）向けの配置
+   ・縦向き（幅 600px 以下）：上に枚数、下に 2 段のボタン。台は中央に収まるよう
+     カメラの画角を広げてある（main.ts の fitCamera）
+   ・横向き（高さ 500px 以下）：台の左に枚数と操作ボタン、右にレール固定などのボタン
+   どちらも、右上の一覧はふだん「LEVEL」の行だけにし、押すと開く
+   --------------------------------------------------------------- */
+@media (max-width: 600px), (max-height: 500px) {
+  /* 枚数の表示は、名前を上の行に、数字と「枚」を下の行に置く */
+  #hud .item {
+    padding: 3px 8px;
+    font-size: 13px;
+    line-height: 1.25;
+    white-space: nowrap;
+  }
+  #hud .label {
+    display: block;
+    font-size: 11px;
+    margin-right: 0;
+  }
+  #hud span[id],
+  #hud #onTable,
+  #hud #side {
+    min-width: 0;
+    font-size: 16px;
+  }
+
+  #info {
+    width: auto;
+    min-width: 96px;
+    padding: 4px 10px;
+    pointer-events: auto;
+    cursor: pointer;
+  }
+  #info .stage {
+    font-size: 15px;
+    margin-bottom: 0;
+  }
+  #info .stage::after {
+    content: " ▼";
+    font-size: 11px;
+    opacity: 0.8;
+  }
+  #info.open {
+    width: 208px;
+    max-height: calc(100vh - 80px);
+    overflow-y: auto;
+  }
+  #info.open .stage::after {
+    content: " ▲";
+  }
+  #info:not(.open) table {
+    display: none;
+  }
+
+  #controls {
+    max-width: none;
+    gap: 4px;
+  }
+  #saveBtn {
+    width: 84px;
+    height: 40px;
+    font-size: 14px;
+  }
+  #saveBtn.blocked {
+    font-size: 10px;
+    white-space: normal;
+    line-height: 1.1;
+  }
+  #pauseBtn {
+    width: 96px;
+    height: 40px;
+    font-size: 13px;
+  }
+  #soundGroup button {
+    padding: 5px 8px;
+    font-size: 13px;
+  }
+  #soundGroup #soundToggle {
+    width: 64px;
+  }
+  #soundGroup #volLevel {
+    width: 44px;
+    font-size: 12px;
+  }
+
+  #sweepBtn,
+  #manualBtn {
+    width: 112px;
+    padding: 6px 4px;
+  }
+  #sweepBtn .title,
+  #manualBtn .title {
+    font-size: 14px;
+    letter-spacing: 0.02em;
+  }
+  #sweepBtn .cost {
+    font-size: 14px;
+  }
+  #manualBtn .sub {
+    font-size: 10px;
+  }
+  #lockBtn {
+    width: 112px;
+    height: 72px;
+    padding: 6px 4px;
+  }
+  #lockBtn .title {
+    font-size: 14px;
+    letter-spacing: 0.02em;
+  }
+  #lockBtn .sub {
+    font-size: 10px;
+  }
+
+  #title {
+    gap: 20px;
+  }
+  #title h1 {
+    font-size: 44px;
+    letter-spacing: 0.06em;
+  }
+  #title .buttons,
+  #dialog .buttons {
+    gap: 12px;
+  }
+  #title button,
+  #dialog button {
+    min-width: 0;
+    width: 150px;
+    padding: 12px 8px;
+    font-size: 19px;
+    letter-spacing: 0.04em;
+  }
+  #dialog .label {
+    font-size: 44px;
+  }
+  #dialog .text {
+    font-size: 15px;
+  }
+  #pauseOverlay .label {
+    font-size: 52px;
+  }
+  #pauseOverlay .hint {
+    font-size: 13px;
+  }
+  #fever {
+    font-size: 15px;
+  }
+  #zeroWarn {
+    font-size: 15px;
+  }
+}
+
+/* スマホの縦向き */
+@media (max-width: 600px) {
+  #hud {
+    top: 6px;
+    left: 6px;
+    right: 6px;
+    gap: 4px;
+  }
+  #hud .item {
+    flex: 1;
+    min-width: 0;
+  }
+  #modeBadge {
+    top: 56px;
+    left: 6px;
+  }
+  #info {
+    top: 56px;
+    right: 6px;
+  }
+  #fever {
+    top: 96px;
+  }
+  #zeroWarn {
+    top: 136px;
+  }
+
+  /* 下の段：保存・一時停止・音の設定を横一列に並べる */
+  #controls {
+    left: 6px;
+    right: 6px;
+    bottom: 6px;
+    flex-wrap: nowrap;
+  }
+  #saveBtn {
+    flex: 1;
+    width: auto;
+    min-width: 0;
+  }
+
+  /* その上の段：目押し・レール固定・ゴールドラッシュ */
+  #manualBtn {
+    left: 6px;
+    right: auto;
+    bottom: 56px;
+    height: 72px;
+  }
+  #lockBtn {
+    left: 50%;
+    right: auto;
+    bottom: 56px;
+    transform: translateX(-50%);
+  }
+  #lockBtn:active {
+    transform: translateX(-50%) scale(0.96);
+  }
+  #sweepBtn {
+    right: 6px;
+    bottom: 56px;
+    height: 72px;
+    justify-content: center;
+  }
+  #toast {
+    bottom: 140px;
+  }
+
+  #title .buttons {
+    flex-direction: column;
+  }
+  #title button {
+    width: 220px;
+  }
+}
+
+/* スマホの横向き */
+@media (max-height: 500px) and (min-width: 601px) {
+  /* 台の左：枚数を 2 列に並べる */
+  #hud {
+    top: 6px;
+    left: 6px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+    width: 220px;
+  }
+  #modeBadge {
+    top: 110px;
+    left: 6px;
+  }
+  #info {
+    top: 6px;
+    right: 6px;
+  }
+  #fever {
+    top: 6px;
+  }
+  #zeroWarn {
+    top: 46px;
+  }
+
+  /* 台の左下：操作ボタンを縦に並べる */
+  #controls {
+    left: 6px;
+    bottom: 6px;
+    width: 220px;
+  }
+  #saveBtn,
+  #pauseBtn {
+    width: 108px;
+  }
+
+  /* 台の右下：上からレール固定・目押し・ゴールドラッシュ */
+  #sweepBtn,
+  #manualBtn,
+  #lockBtn {
+    right: 6px;
+    width: 140px;
+    height: 64px;
+    justify-content: center;
+  }
+  /* 高さが足りないので、キーボードの案内は出さない */
+  #sweepBtn .key,
+  #manualBtn .key {
+    display: none;
+  }
+  #sweepBtn {
+    bottom: 6px;
+  }
+  #manualBtn {
+    bottom: 76px;
+  }
+  #lockBtn {
+    bottom: 146px;
+  }
+}

@@ -143,6 +143,21 @@ const CAM_NORMAL = { position: new THREE.Vector3(0, 15.2, 22), target: new THREE
 camera.position.copy(CAM_NORMAL.position);
 camera.lookAt(CAM_NORMAL.target);
 
+// 横に狭い画面（スマホの縦向きなど）でも台の左右（投入機を含む）が切れないよう、
+// 横方向の見える範囲がこれより狭くならないように、縦の画角を広げる（値は画角の半分の tan）
+const CAM_MIN_HALF_TAN_X = 0.34;
+const CAM_BASE_FOV = 45;
+/** 画面の縦横比に合わせて、カメラの画角を決める */
+function fitCamera(): void {
+  const aspect = window.innerWidth / window.innerHeight;
+  const baseTan = Math.tan(THREE.MathUtils.degToRad(CAM_BASE_FOV / 2));
+  const tanY = Math.max(baseTan, CAM_MIN_HALF_TAN_X / aspect);
+  camera.aspect = aspect;
+  camera.fov = THREE.MathUtils.radToDeg(Math.atan(tanY) * 2);
+  camera.updateProjectionMatrix();
+}
+fitCamera();
+
 scene.add(new THREE.HemisphereLight(0xfff4e0, 0x302040, 0.6));
 const sun = new THREE.DirectionalLight(0xffffff, 1.6);
 sun.position.set(3, 12, 6);
@@ -156,8 +171,7 @@ sun.shadow.bias = -0.0005;
 scene.add(sun);
 
 window.addEventListener("resize", () => {
-  camera.aspect = window.innerWidth / window.innerHeight;
-  camera.updateProjectionMatrix();
+  fitCamera();
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
@@ -1634,15 +1648,27 @@ function aimByPointer(ev: PointerEvent): void {
   setLauncherAim(Math.atan2(-dz, Math.max(dx, 0.01)));
 }
 
+// レール固定（スマホ・タブレットのタッチ操作だけ）：ON の間は、指の位置で投入機の向きを変えない
+// （タップは投入だけ）。画面をなぞったときにレールが動いてしまうのを防ぐため。
+// PC のマウス操作では、指した点へ向けるのが操作そのものなので固定しない（ボタンも出さない。style.css を参照）。
+// この端末のブラウザーに覚えておく
+const RAIL_LOCK_KEY = "coinPusherClaude.railLock.v1";
+let railLocked = localStorage.getItem(RAIL_LOCK_KEY) === "1";
+
+/** この操作で投入機の向きを変えてよいか（タッチ操作でレール固定が ON のときは変えない） */
+function canAimBy(ev: PointerEvent): boolean {
+  return !(railLocked && ev.pointerType === "touch");
+}
+
 renderer.domElement.addEventListener("pointerdown", (ev) => {
   unlockAudio();
   // デモモード・タイトル画面・一時停止中・コンティニューの確認中とゲームオーバーの後は操作を受け付けない
   if (DEMO_MODE || !gameStarted || paused || halted) return;
-  aimByPointer(ev);
+  if (canAimBy(ev)) aimByPointer(ev);
   launcher.drop();
 });
 window.addEventListener("pointermove", (ev) => {
-  if (!DEMO_MODE && gameStarted && !paused && !halted) aimByPointer(ev);
+  if (!DEMO_MODE && gameStarted && !paused && !halted && canAimBy(ev)) aimByPointer(ev);
 });
 
 // ---------------------------------------------------------------
@@ -1716,6 +1742,12 @@ window.addEventListener("keydown", (ev) => {
   if (ev.code === "Space" || ev.code === "Enter" || ev.code === "NumpadEnter") launcher.drop();
 });
 window.addEventListener("keyup", (ev) => keys.delete(ev.code));
+
+// 画面のボタンを押しても、ボタンにフォーカスを残さない。
+// 残ると、あとでスペース・エンターキーでコインを投入したときに、そのボタンも押されてしまう
+document.addEventListener("pointerdown", (ev) => {
+  if ((ev.target as Element | null)?.closest?.("button.gameUi, .gameUi button")) ev.preventDefault();
+});
 window.addEventListener("blur", () => keys.clear());
 
 // ---------------------------------------------------------------
@@ -2359,7 +2391,40 @@ function updateSweepButton(): void {
   sweepBtn.innerHTML =
     `<span class="title">${grandActive ? GRAND_NAME : sweep ? `${SWEEP_NAME}中…` : SWEEP_NAME}</span>` +
     `<span class="cost">${sweepCost()} 枚</span>` +
-    `<span class="count">G キー</span>`;
+    `<span class="count key">G キー</span>`;
+}
+
+// レール固定のボタン（目押しのボタンの上。押すたびに ON / OFF が切り替わる）。
+// タッチ操作の端末だけに出す（PC では style.css で隠す）
+const lockBtn = document.createElement("button");
+lockBtn.id = "lockBtn";
+lockBtn.className = "gameUi";
+if (!DEMO_MODE) document.body.appendChild(lockBtn);
+/** レール固定のボタンの表示を、いまの状態に合わせる */
+function updateLockButton(): void {
+  lockBtn.classList.toggle("on", railLocked);
+  lockBtn.innerHTML =
+    `<span class="title">レール固定 ${railLocked ? "ON" : "OFF"}</span>` +
+    `<span class="sub">${railLocked ? "向きは変わりません" : "指した方へ向きます"}</span>`;
+}
+updateLockButton();
+lockBtn.addEventListener("click", () => {
+  unlockAudio();
+  railLocked = !railLocked;
+  localStorage.setItem(RAIL_LOCK_KEY, railLocked ? "1" : "0");
+  updateLockButton();
+});
+
+// 左上の「手持ち」の枠：いまコインを投入できる（手持ちが 1 枚以上ある）ときは黄色、0 枚のときは灰色にする
+const creditItem = creditEl.closest(".item")!;
+let creditItemState = "";
+/** 「手持ち」の枠の色を更新する（状態が変わったときだけ書き換える） */
+function updateCreditItem(): void {
+  const state = usableCredit() - launcher.pending > 0 ? "ready" : "empty";
+  if (state === creditItemState) return;
+  creditItemState = state;
+  creditItem.classList.toggle("ready", state === "ready");
+  creditItem.classList.toggle("empty", state === "empty");
 }
 
 // 目押しのボタン（ゴールドラッシュのボタンの上。S キーと同じ働き）
@@ -2382,7 +2447,7 @@ function updateManualButton(): void {
   const [title, sub] =
     mode === "stop" ? ["ストップ", "リールを止める"] : mode === "start" ? ["目押し", "保留を 1 つ使う"] : ["目押し", "回り始めに押せます"];
   manualBtn.innerHTML =
-    `<span class="title">${title}</span><span class="sub">${sub}</span><span class="count">S キー</span>`;
+    `<span class="title">${title}</span><span class="sub">${sub}</span><span class="count key">S キー</span>`;
 }
 
 // ---------------------------------------------------------------
@@ -2493,6 +2558,9 @@ function checkSpecialUnlock(): void {
 const infoEl = document.createElement("div");
 infoEl.id = "info";
 infoEl.className = "gameUi";
+// 狭い画面では、ふだんは「LEVEL」の行だけを出し、押すと一覧を開く（CSS の .open を参照）。
+// 広い画面では一覧を常に出していて、押しても見た目は変わらない
+infoEl.addEventListener("click", () => infoEl.classList.toggle("open"));
 document.body.appendChild(infoEl);
 let infoState = "";
 function updateInfo(): void {
@@ -3227,6 +3295,7 @@ function frame(now: number): void {
   updateHud();
   updateSweepButton();
   updateManualButton();
+  updateCreditItem();
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
 }
