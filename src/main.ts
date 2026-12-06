@@ -2919,8 +2919,12 @@ function updateSaveButton(): void {
 //   コンティニューすると、いまの状態のまま手持ちが 100 枚になる。
 //   2 回目に手持ちが 0 枚のまま 10 秒たったときは、ゲームオーバーにする。
 //   払い出しやスロット・JP 抽選の途中など、まだコインが増える見込みがある間は数えない
+//   デモモードでは、コンティニューを聞かずにすぐゲームオーバーにし、10 秒後に最初からやり直す
+//   （画面を操作できないので、手持ちが 0 枚のまま止まらず、遊び続ける様子を見せ続けるため）
 // ---------------------------------------------------------------
 const ZERO_WAIT = 10; // 手持ちが 0 枚のまま待つ秒数
+const DEMO_RESTART_WAIT = 10; // デモモードで、ゲームオーバーから最初に戻るまでの秒数
+let demoRestartLeft: number | null = null; // デモモードで最初に戻るまでの残り秒数（ゲームオーバー中だけ数える）
 const CONTINUE_CREDIT = 100; // コンティニューしたときの手持ち
 let zeroTime = 0; // 手持ちが 0 枚になってからの秒数
 let continueUsed = false; // コンティニューを使ったか
@@ -2938,7 +2942,7 @@ function coinsMayCome(): boolean {
 
 /** 手持ちが 0 枚の時間を数え、10 秒たったらコンティニューかゲームオーバーにする（毎フレーム） */
 function updateZeroCredit(dt: number): void {
-  const zero = !DEMO_MODE && usableCredit() <= 0 && launcher.pending === 0 && !coinsMayCome();
+  const zero = usableCredit() <= 0 && launcher.pending === 0 && !coinsMayCome();
   zeroTime = zero ? zeroTime + dt : 0;
   zeroEl.classList.toggle("on", zeroTime > 1);
   if (zeroTime > 1) {
@@ -2947,8 +2951,35 @@ function updateZeroCredit(dt: number): void {
   if (zeroTime < ZERO_WAIT) return;
   zeroTime = 0;
   zeroEl.classList.remove("on");
-  if (continueUsed) showGameOver();
+  if (DEMO_MODE) showDemoGameOver();
+  else if (continueUsed) showGameOver();
   else showContinue();
+}
+
+/** デモモードのゲームオーバー。ボタンは置かず、数秒後に最初からやり直す */
+function showDemoGameOver(): void {
+  halted = true;
+  demoRestartLeft = DEMO_RESTART_WAIT;
+  dialogEl.innerHTML =
+    `<div class="label over">GAME OVER</div>` +
+    `<div class="text">獲得 ${won.toLocaleString()} 枚・LEVEL ${levelOf(sweepCount)}<br>` +
+    `<span id="demoRestart"></span></div>`;
+  dialogEl.classList.add("on");
+  updateDemoRestart(0);
+}
+
+/** デモモードのゲームオーバー中に、最初に戻るまでの秒数を数える（毎フレーム。一時停止中は数えない） */
+function updateDemoRestart(dt: number): void {
+  if (demoRestartLeft === null) return;
+  demoRestartLeft -= dt;
+  if (demoRestartLeft <= 0) {
+    demoRestartLeft = null;
+    // ページを読み込み直して、最初の状態から始める（URL の ?demo はそのまま残る）
+    location.reload();
+    return;
+  }
+  const el = dialogEl.querySelector("#demoRestart");
+  if (el) el.textContent = `${Math.ceil(demoRestartLeft)} 秒後に最初からやり直します`;
 }
 
 /** コンティニューするかを聞く */
@@ -3238,6 +3269,7 @@ function frame(now: number): void {
   last = now;
 
   // タイトル画面と一時停止の間は、物理を止めて描画だけ行う
+  if (gameStarted && !paused) updateDemoRestart(dt);
   if (gameStarted && !paused && !halted) {
     updateZeroCredit(dt);
     applyKeyTurn(dt);
