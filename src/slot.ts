@@ -157,6 +157,9 @@ export class SlotScreen {
   onWin: (coins: number, symbol: number) => void = () => {};
   /** 格上げ前の払い出し枚数から、いまの枚数を求める（main.ts が設定する。ゴールドラッシュで増える） */
   payoutBoost: (base: number) => number = (base) => base;
+  /** その図柄が初めてそろったか（初めてのときは払い出しを 2 倍にする。main.ts が設定する） */
+  isFirstWin: (symbol: number) => boolean = () => false;
+  private lastFirst = false; // 最後の当たりが初めてそろった図柄か
 
   // 画面に大きく出すお知らせ（JP の結果、宝箱の獲得など）
   private announceTitle = "";
@@ -426,7 +429,9 @@ export class SlotScreen {
     }
     if (this.winSymbol >= 0) {
       this.phase = "win";
-      this.lastWin = this.payoutBoost(PAYOUTS[this.winSymbol]);
+      // 初めてそろった図柄は、払い出しを 2 倍にする
+      this.lastFirst = this.isFirstWin(this.winSymbol);
+      this.lastWin = this.payoutBoost(PAYOUTS[this.winSymbol]) * (this.lastFirst ? 2 : 1);
       playFanfare();
       this.onWin(this.lastWin, this.winSymbol);
     } else {
@@ -744,9 +749,10 @@ export class SlotScreen {
     g.strokeText("大当たり！", W / 2, 210);
     g.fillStyle = blink ? "#fff27a" : "#ffb020";
     g.fillText("大当たり！", W / 2, 210);
-    g.font = `bold 48px ${FONT}`;
+    g.font = `bold ${this.lastFirst ? 42 : 48}px ${FONT}`;
     g.fillStyle = "#fff";
-    g.fillText(`${SYMBOL_NAMES[this.winSymbol]} そろい　+${this.lastWin} 枚`, W / 2, 290);
+    const first = this.lastFirst ? "（初回 ×2）" : "";
+    g.fillText(`${SYMBOL_NAMES[this.winSymbol]} そろい　+${this.lastWin} 枚${first}`, W / 2, 290);
   }
 
   private renderBanner(text: string, color: string, alpha: number): void {

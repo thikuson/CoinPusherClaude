@@ -221,6 +221,7 @@ canvas {
 /* 画面右上の情報（ステージ・ボーナス物とスロットの払い出し枚数）。手持ちなどの表示と同じ高さに置く。
    画面が狭いと左側の投入機を隠してしまうので、右側に置く */
 #info {
+  width: 208px; /* 枠の幅を固定する（中身が変わっても伸び縮みしない） */
   position: fixed;
   top: 12px;
   right: 12px;
@@ -242,6 +243,24 @@ canvas {
 
 #info table {
   border-collapse: collapse;
+  width: 100%;
+  table-layout: fixed; /* 中身が変わっても列の幅を変えない */
+}
+
+#info td {
+  white-space: nowrap;
+}
+
+/* 列の幅を固定する（名前・数字・「枚」）。「？？？」や「初回×2」の印が出たり消えたりしても、
+   枠の幅が変わらないようにする */
+#info col.name {
+  width: 134px;
+}
+#info col.num {
+  width: 52px;
+}
+#info col.unit {
+  width: 22px;
 }
 
 #info td {
@@ -274,13 +293,27 @@ canvas {
   color: #ff9ad8;
 }
 
+/* まだ一度も受け皿に落ちていないボーナス物の「初回×2」の印 */
+#info .first {
+  margin-left: 6px;
+  padding: 0 4px;
+  border-radius: 3px;
+  font-size: 10px;
+  font-weight: bold;
+  color: #200;
+  background: #ffd75a;
+}
+
 #info tr.locked td {
   opacity: 0.6;
 }
 
-#info tr.locked td:last-child {
-  text-align: right;
-  padding-left: 14px;
+/* 「？？？」の行は 3 つの列をまとめた 1 つの欄にし、左に「？？？」、右に進み具合を置く
+   （列の幅に縛られず、枠の幅の中に収める） */
+#info .lockedRow {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 /* 画面左下の操作ボタン（保存・一時停止・音の設定） */

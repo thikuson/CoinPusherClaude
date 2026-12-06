@@ -316,7 +316,8 @@ function coverPos(s: number, k: number): { x: number; z: number } {
 
 /** ふたを開け閉めする（物理の 1 ステップごと）。フィーバー中は閉じ、終わったら開く */
 function stepCovers(): void {
-  const target = feverLeft > 0 ? 1 : 0;
+  // フィーバー中と、ビッグウェーブ・全段一掃の間は閉じる
+  const target = feverLeft > 0 || wave || grandActive ? 1 : 0;
   if (coverClose === target) return;
   const d = STEP / COVER_MOVE_TIME;
   coverClose = target > coverClose ? Math.min(1, coverClose + d) : Math.max(0, coverClose - d);
@@ -1037,6 +1038,7 @@ const BONUS_UNLOCKS: { name: string; label: string; target: number; progress: ()
 /** 解放済みのボーナス物の名前（王冠は別に扱う） */
 const unlockedKinds = new Set<string>(["コインの束"]);
 let sevenCount = 0; // 777 がそろった回数（王冠の出現に使う）
+const bonusGot = new Set<string>(); // 一度でも受け皿に落ちたボーナス物の種類（初回だけ払い出しを 2 倍にする）
 
 /** 出やすさに合わせて、解放済みのボーナス物の種類をくじで選ぶ（王冠は含めない） */
 function pickBonusKind(): BonusKind {
@@ -1790,7 +1792,12 @@ function updateCamera(dt: number): void {
   camera.lookAt(camTarget);
 }
 
+// 初めてそろった図柄（スロットの払い出し表で「？？？」を外し、初回だけ払い出しを 2 倍にする）
+const slotSeen = new Set<number>();
+slot.isFirstWin = (symbol) => !slotSeen.has(symbol);
+
 slot.onWin = (n, symbol) => {
+  slotSeen.add(symbol);
   payoutLeft += n * feverMultiplier();
   // 7 がそろったら JP 抽選へ。フィーバーも始まる
   if (symbol === 0) {
@@ -1801,6 +1808,10 @@ slot.onWin = (n, symbol) => {
     checkerLocked = true; // 777 がそろったらツメを閉じる
   }
 };
+
+const JP_RANKS = ["A", "B", "C", "D"] as const;
+// 玉が入ったことのある JP 抽選のランク（払い出し表で「？？？」を外し、初回だけ払い出しを 2 倍にする）
+const jpSeen = new Set<string>();
 
 /** JP 抽選の穴のランクごとの払い出し枚数（ゴールドラッシュ 0 回のとき） */
 const POCKET_VALUES: Record<Exclude<Pocket, "JP">, number> = { A: 80, B: 40, C: 20, D: 10 };
@@ -1822,9 +1833,12 @@ jp.onResult = (pocket) => {
     playJackpot();
     startFever();
   } else {
-    const n = pocketValue(pocket);
+    // 初めて玉が入ったランクは、払い出しを 2 倍にする
+    const first = !jpSeen.has(pocket);
+    jpSeen.add(pocket);
+    const n = pocketValue(pocket) * (first ? 2 : 1);
     payoutLeft += n;
-    slot.announce(`${n} 枚 獲得！`, `JP 抽選 ${pocket} ランク`, 3);
+    slot.announce(`${n} 枚 獲得！`, `JP 抽選 ${pocket} ランク${first ? "（初回 ×2）" : ""}`, 3);
     playFanfare();
   }
 };
@@ -1983,9 +1997,13 @@ function stepBonusItems(): void {
           log.time += item.age;
         }
         if (p.z > FRONT_Z - 0.5 && !warmingUp) {
-          const n = bonusValue(item.kind) * feverMultiplier();
+          // 初めて受け皿に落ちた種類は、払い出しを 2 倍にする（フィーバー中ならさらに 2 倍）
+          const first = !bonusGot.has(item.kind.name);
+          bonusGot.add(item.kind.name);
+          const n = bonusValue(item.kind) * feverMultiplier() * (first ? 2 : 1);
           payoutLeft += n;
-          slot.announce(`${item.kind.name}ゲット！`, `+${n} 枚${feverLeft > 0 ? "（フィーバー ×2）" : ""}`, 3);
+          const notes = `${first ? "（初回 ×2）" : ""}${feverLeft > 0 ? "（フィーバー ×2）" : ""}`;
+          slot.announce(`${item.kind.name}ゲット！`, `+${n} 枚${notes}`, 3);
           playFanfare();
         }
         world.removeRigidBody(item.body);
@@ -2053,7 +2071,8 @@ function stepPayout(): void {
 const SWEEP_NAME = "ゴールドラッシュ"; // 画面に出す名前（ここを変えれば呼び名をまとめて変えられる）
 let sweepCount = 0; // ゴールドラッシュをした回数
 /** ゴールドラッシュの進み具合（null なら動いていない） */
-let sweep: { body: RAPIER.RigidBody; time: number } | null = null;
+// grand が true のときは、全段一掃（ゴッド・ストーム）の前半（上の段を押し出す部分）として動かす
+let sweep: { body: RAPIER.RigidBody; time: number; grand: boolean } | null = null;
 // 光って見えるよう、照明の影響を受けない材質にする
 const sweepMat = new THREE.MeshBasicMaterial({ color: 0xff8a20, transparent: true, opacity: 0, toneMapped: false });
 const sweepMesh = new THREE.Mesh(new THREE.BoxGeometry(...SWEEP_HALF.map((v) => v * 2) as [number, number, number]), sweepMat);
@@ -2069,7 +2088,7 @@ function sweepCost(): number {
 
 /** いまゴールドラッシュできるか（投入待ちのコインの分は、もう使ったものとして数える） */
 function canSweep(): boolean {
-  return gameStarted && !paused && !halted && !sweep && usableCredit() - launcher.pending >= sweepCost();
+  return gameStarted && !paused && !halted && !sweep && !wave && !grandActive && usableCredit() - launcher.pending >= sweepCost();
 }
 
 /** ゴールドラッシュを始める */
@@ -2082,7 +2101,7 @@ function startSweep(): void {
   );
   // コインがバーに乗り上げにくいよう、摩擦は小さくする
   world.createCollider(RAPIER.ColliderDesc.cuboid(...SWEEP_HALF).setFriction(0.05), body);
-  sweep = { body, time: 0 };
+  sweep = { body, time: 0, grand: false };
   sweepMesh.visible = true;
   slot.announce(`${SWEEP_NAME}！`, `${sweepCount} 回目`, 2.5);
   playSweep();
@@ -2099,8 +2118,14 @@ function stepSweep(): void {
   sweep.body.setNextKinematicTranslation({ x: 0, y: SWEEP_Y, z: SWEEP_START_Z + (SWEEP_END_Z - SWEEP_START_Z) * k });
   if (sweep.time >= SWEEP_FADE * 2 + SWEEP_MOVE_TIME) {
     world.removeRigidBody(sweep.body);
+    const grand = sweep.grand;
     sweep = null;
     sweepMesh.visible = false;
+    if (grand) {
+      // 全段一掃の後半：続けて下の段のバーを出す（レベルは上がらない）
+      startWave(0, true);
+      return;
+    }
     const added = addBonusItem();
     const stageBefore = appliedStage;
     applyStage();
@@ -2124,7 +2149,177 @@ function syncSweepMesh(): void {
   const a = Math.min(1, sweep.time / SWEEP_FADE, (total - sweep.time) / SWEEP_FADE);
   sweepMat.opacity = 0.85 * Math.max(0, a);
   // 明るさを細かく脈打たせる
-  sweepMat.color.setHex(0xff8a20).multiplyScalar(1.3 + 0.5 * Math.sin(sweep.time * 20));
+  if (sweep.grand) setGrandColor(sweepMat, sweep.time);
+  else sweepMat.color.setHex(0xff8a20).multiplyScalar(1.3 + 0.5 * Math.sin(sweep.time * 20));
+}
+
+// ---------------------------------------------------------------
+// ビッグウェーブ：獲得が 5,000 枚に達するごとに 1 回起きるイベント。
+// 光る青いバーが下の段をプッシャーの前から手前の端まで進み、下の段のコインをまとめて受け皿へ押し出す
+// （ゴールドラッシュは上の段から下の段へ押し出すが、こちらは下の段から受け皿へ押し出す）。
+// 押し出されたコインは、ふつうに獲得（チェッカーを通ればポイント）になる。
+// 途中でサイドの落とし口に落ちないよう、バーが動いている間は落とし口にふたをする
+// ---------------------------------------------------------------
+const WAVE_NAME = "ビッグウェーブ"; // 画面に出す名前
+const WAVE_EVERY = 5000; // 獲得がこの枚数に達するごとに起きる
+const WAVE_SPEED = 2.0; // バーが進む速さ（1 秒あたり）
+const WAVE_FADE = 0.6; // バーが現れる・消えるのにかかる秒数（現れる間にふたを閉める）
+const WAVE_TAIL = 1.5; // バーが消えてから、押し出したコインが落ち切るのを待つ秒数（その後に枚数を知らせる）
+const WAVE_HALF_H = 0.3; // バーの高さの半分
+const WAVE_HALF_D = 0.12; // バーの奥行きの半分
+const WAVE_Y = 0.02 + WAVE_HALF_H; // バーの中心の高さ（下面が台の上面すれすれ）
+const WAVE_END_Z = FRONT_Z + 0.4; // バーが止まる位置（台の手前の端より先まで押し切る）
+
+/** 獲得が won 枚のときの、次にビッグウェーブが起きる獲得枚数 */
+function waveTargetAfter(won: number): number {
+  return (Math.floor(won / WAVE_EVERY) + 1) * WAVE_EVERY;
+}
+let nextWaveAt = WAVE_EVERY;
+/** ビッグウェーブの進み具合（null なら起きていない） */
+let wave: {
+  body: RAPIER.RigidBody;
+  collider: RAPIER.Collider;
+  time: number;
+  wonAtStart: number;
+  startZ: number; // バーが現れた位置
+  moveTime: number; // バーが手前の端まで進むのにかかる秒数
+  grand: boolean; // 全段一掃（ゴッド・ストーム）の後半として動かしているか
+} | null = null;
+const waveMat = new THREE.MeshBasicMaterial({ color: 0x40d0ff, transparent: true, opacity: 0, toneMapped: false });
+// 大きさ 1 の箱を、バーの幅に合わせて伸び縮みさせて使う
+const waveMesh = new THREE.Mesh(new THREE.BoxGeometry(1, WAVE_HALF_H * 2, WAVE_HALF_D * 2), waveMat);
+waveMesh.visible = false;
+scene.add(waveMesh);
+
+/** 奥行き z の位置でのバーの横幅の半分（斜めの壁に合わせて、手前ほど短くする） */
+function waveHalfW(z: number): number {
+  return wallX(z + WAVE_HALF_D) - 0.05;
+}
+
+/** 獲得が次の区切りに達したら、ビッグウェーブを始める（物理の 1 ステップごと） */
+function checkWave(): void {
+  if (wave || sweep || grandActive || won - gainInFlight < nextWaveAt) return;
+  const reached = nextWaveAt;
+  nextWaveAt = waveTargetAfter(won - gainInFlight);
+  startWave(reached);
+}
+
+/** ビッグウェーブを始める（reached は達した獲得枚数） */
+function startWave(reached: number, grand = false): void {
+  // バーはプッシャーの中（前面のすぐ奥）に出す。コインと重なった位置に出すと、
+  // 重なりを解こうとしてコインが大きくはじき飛ばされるため
+  const startZ = pusherFrontZ(pusherPhase) - WAVE_HALF_D - 0.03;
+  const body = world.createRigidBody(
+    RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, WAVE_Y, startZ),
+  );
+  // コインがバーに乗り上げにくいよう、摩擦は小さくする
+  const collider = world.createCollider(
+    RAPIER.ColliderDesc.cuboid(waveHalfW(startZ), WAVE_HALF_H, WAVE_HALF_D).setFriction(0.05),
+    body,
+  );
+  const moveTime = (WAVE_END_Z - startZ) / WAVE_SPEED;
+  // 全段一掃の後半では、獲得枚数を前半の始まりから数える
+  wave = { body, collider, time: 0, wonAtStart: grand ? grandWonAtStart : won, startZ, moveTime, grand };
+  waveMesh.visible = true;
+  if (!grand) slot.announce(`${WAVE_NAME}！`, `獲得 ${reached.toLocaleString()} 枚達成`, 3);
+  playSweep();
+  updateSweepButton();
+}
+
+/** ビッグウェーブのバーを動かす（物理の 1 ステップごと） */
+function stepWave(): void {
+  if (!wave) return;
+  wave.time += STEP;
+  // 現れてから少し待ち（その間にふたが閉まる）、なめらかに加速・減速しながら手前へ進む
+  const u = THREE.MathUtils.clamp((wave.time - WAVE_FADE) / wave.moveTime, 0, 1);
+  const k = u * u * (3 - 2 * u);
+  const z = wave.startZ + (WAVE_END_Z - wave.startZ) * k;
+  wave.body.setNextKinematicTranslation({ x: 0, y: WAVE_Y, z });
+  wave.collider.setHalfExtents({ x: waveHalfW(z), y: WAVE_HALF_H, z: WAVE_HALF_D });
+  const moveEnd = WAVE_FADE * 2 + wave.moveTime;
+  if (wave.body.isEnabled() && wave.time >= moveEnd) {
+    // バーを消し、押し出したコインが落ち切るのを待つ
+    wave.body.setEnabled(false);
+    waveMesh.visible = false;
+  }
+  if (wave.time >= moveEnd + WAVE_TAIL) {
+    const n = won - wave.wonAtStart;
+    world.removeRigidBody(wave.body);
+    const grand = wave.grand;
+    wave = null;
+    if (grand) {
+      grandActive = false;
+      slot.announce(`${GRAND_NAME} 終了`, `台の上から ${n} 枚獲得！`, 4);
+    } else {
+      slot.announce(`${WAVE_NAME}終了`, `下の段から ${n} 枚獲得！`, 3);
+    }
+    playFanfare();
+    updateSweepButton();
+  }
+}
+
+/** バーの見た目を物理に合わせる（毎フレーム） */
+function syncWaveMesh(): void {
+  if (!wave || !waveMesh.visible) return;
+  const t = wave.body.translation();
+  waveMesh.position.set(t.x, t.y, t.z);
+  waveMesh.scale.x = waveHalfW(t.z) * 2;
+  // 最初と最後の WAVE_FADE 秒で、現れたり消えたりする
+  const total = WAVE_FADE * 2 + wave.moveTime;
+  const a = Math.min(1, wave.time / WAVE_FADE, (total - wave.time) / WAVE_FADE);
+  waveMat.opacity = 0.85 * Math.max(0, a);
+  // 明るさを細かく脈打たせる
+  if (wave.grand) setGrandColor(waveMat, wave.time);
+  else waveMat.color.setHex(0x40d0ff).multiplyScalar(1.3 + 0.5 * Math.sin(wave.time * 20));
+}
+
+// ---------------------------------------------------------------
+// ゴッド・ストーム（全段一掃）：ボーナス物・スロット・JP 抽選の「？？？」がすべて解放されたときに、
+// 1 回だけ起きるイベント。ゴールドラッシュのバーで上の段のコインを下の段へ押し出し、
+// 続けてビッグウェーブのバーで下の段のコインを受け皿へ押し出す（台の上のコインをすべて押し出す）。
+// バーは虹色に光り、間はサイドの落とし口にふたをする。レベルは上がらない
+// ---------------------------------------------------------------
+const GRAND_NAME = "ゴッド・ストーム"; // 画面に出す名前
+let grandDone = false; // 全段一掃を済ませたか（1 回だけ起きる）
+let grandActive = false; // 全段一掃の途中か
+let grandWonAtStart = 0; // 全段一掃を始めたときの獲得枚数（終わったときに獲得した枚数を知らせる）
+
+/** ボーナス物・スロット・JP 抽選の「？？？」がすべて解放されたか */
+function allRevealed(): boolean {
+  return (
+    BONUS_UNLOCKS.every((u) => unlockedKinds.has(u.name)) &&
+    specialUnlocked &&
+    PAYOUTS.every((_, i) => slotSeen.has(i)) &&
+    JP_RANKS.every((r) => jpSeen.has(r))
+  );
+}
+
+/** すべて解放されたら、全段一掃を始める（物理の 1 ステップごと）。ほかの一掃の途中なら終わるまで待つ */
+function checkGrand(): void {
+  if (grandDone || sweep || wave || !allRevealed()) return;
+  grandDone = true;
+  startGrand();
+}
+
+/** 全段一掃を始める（まず上の段のバーを出す） */
+function startGrand(): void {
+  if (sweep || wave) return;
+  grandActive = true;
+  grandWonAtStart = won;
+  const body = world.createRigidBody(
+    RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, SWEEP_Y, SWEEP_START_Z),
+  );
+  world.createCollider(RAPIER.ColliderDesc.cuboid(...SWEEP_HALF).setFriction(0.05), body);
+  sweep = { body, time: 0, grand: true };
+  sweepMesh.visible = true;
+  slot.announce(`${GRAND_NAME}！！`, "すべての ？？？ を解放！ 台の上を一掃", 5);
+  playJackpot();
+  updateSweepButton();
+}
+
+/** 全段一掃のバーの色：虹色に回しながら、細かく脈打たせる */
+function setGrandColor(mat: THREE.MeshBasicMaterial, time: number): void {
+  mat.color.setHSL((time * 0.8) % 1, 1, 0.6).multiplyScalar(1.2 + 0.5 * Math.sin(time * 20));
 }
 
 /** ボーナス物をランダムに 1 つ増やす（払い出し口から落としてくる）。増えた物の名前を返す */
@@ -2149,12 +2344,12 @@ let sweepBtnState = "";
 /** ボタンの表示を更新する（内容が変わったときだけ書き換える） */
 function updateSweepButton(): void {
   const enabled = canSweep() && !DEMO_MODE;
-  const state = `${sweepCost()}|${enabled}|${!!sweep}`;
+  const state = `${sweepCost()}|${enabled}|${!!sweep}|${grandActive}`;
   if (state === sweepBtnState) return;
   sweepBtnState = state;
   sweepBtn.disabled = !enabled;
   sweepBtn.innerHTML =
-    `<span class="title">${sweep ? `${SWEEP_NAME}中…` : SWEEP_NAME}</span>` +
+    `<span class="title">${grandActive ? GRAND_NAME : sweep ? `${SWEEP_NAME}中…` : SWEEP_NAME}</span>` +
     `<span class="cost">${sweepCost()} 枚</span>` +
     `<span class="count">G キー</span>`;
 }
@@ -2307,23 +2502,37 @@ function updateInfo(): void {
       if (u && !unlockedKinds.has(k.name)) {
         // まだ解放していない物は、名前と枚数を隠して、解放の条件の進み具合を出す
         const n = Math.max(0, Math.min(u.progress(), u.target));
-        return `<tr class="locked"><td>？？？</td><td colspan="2">${u.label} ${n.toLocaleString()} / ${u.target.toLocaleString()}</td></tr>`;
+        return `<tr class="locked"><td colspan="3"><div class="lockedRow"><span>？？？</span><span>${u.label} ${n.toLocaleString()} / ${u.target.toLocaleString()}</span></div></td></tr>`;
       }
-      if (k !== SPECIAL_KIND) return row(k.name, bonusValue(k));
-      if (specialUnlocked) return row(k.name, bonusValue(k), "special");
+      // まだ一度も受け皿に落ちていない物には「初回 ×2」の印を付ける
+      const name = bonusGot.has(k.name) ? k.name : `${k.name}<span class="first">初回×2</span>`;
+      if (k !== SPECIAL_KIND) return row(name, bonusValue(k));
+      if (specialUnlocked) return row(name, bonusValue(k), "special");
       const sevens = Math.min(sevenCount, SPECIAL_UNLOCK_SEVENS);
-      return `<tr class="locked"><td>？？？</td><td colspan="2">777 ${sevens} / ${SPECIAL_UNLOCK_SEVENS}</td></tr>`;
+      return `<tr class="locked"><td colspan="3"><div class="lockedRow"><span>？？？</span><span>777 ${sevens} / ${SPECIAL_UNLOCK_SEVENS}</span></div></td></tr>`;
     }),
   ];
-  // スロットの払い出し枚数（図柄ごと）
-  rows.push(head("スロット"), ...PAYOUTS.map((p, i) => row(`${SYMBOL_NAMES[i]} そろい`, boosted(p))));
-  // JP 抽選の穴（ランク）ごとの払い出し枚数
+  // スロットの払い出し枚数（図柄ごと）。まだそろったことのない図柄は「？？？」にして隠す
+  rows.push(
+    head("スロット"),
+    ...PAYOUTS.map((p, i) =>
+      slotSeen.has(i)
+        ? row(`${SYMBOL_NAMES[i]} そろい`, boosted(p))
+        : `<tr class="locked"><td colspan="3"><div class="lockedRow"><span>？？？</span><span>初回 ×2</span></div></td></tr>`,
+    ),
+  );
+  // JP 抽選の穴（ランク）ごとの払い出し枚数。まだ玉が入ったことのないランクは「？？？」にして隠す
   rows.push(
     head("JP 抽選"),
-    ...(["A", "B", "C", "D"] as const).map((r) => row(`${r} ランク`, pocketValue(r))),
+    ...JP_RANKS.map((r) =>
+      jpSeen.has(r)
+        ? row(`${r} ランク`, pocketValue(r))
+        : `<tr class="locked"><td colspan="3"><div class="lockedRow"><span>？？？</span><span>初回 ×2</span></div></td></tr>`,
+    ),
   );
   const stage = `LEVEL ${levelOf(sweepCount)}`;
-  const html = `<div class="stage">${stage}</div><table>${rows.join("")}</table>`;
+  const cols = `<colgroup><col class="name"><col class="num"><col class="unit"></colgroup>`;
+  const html = `<div class="stage">${stage}</div><table>${cols}${rows.join("")}</table>`;
   if (html === infoState) return;
   infoState = html;
   infoEl.innerHTML = html;
@@ -2356,6 +2565,10 @@ interface SaveData {
   sevenCount?: number; // 古い保存データにはない
   unlocked?: string[]; // 解放済みのボーナス物（古い保存データにはない。そのときはすべて解放済みとする）
   continueUsed?: boolean; // コンティニューを使ったか（古い保存データにはない）
+  slotSeen?: number[]; // そろったことのある図柄（古い保存データにはない。そのときはすべてそろったことにする）
+  bonusGot?: string[]; // 受け皿に落ちたことのあるボーナス物（古い保存データにはない。そのときはすべて落ちたことにする）
+  jpSeen?: string[]; // 玉が入ったことのある JP 抽選のランク（古い保存データにはない。そのときはすべて入ったことにする）
+  grandDone?: boolean; // 全段一掃のイベントを済ませたか（古い保存データにはない）
   coins: number[][]; // [x, y, z, qx, qy, qz, qw]
   items: { kind: number; pos: Vec3Arr | null; rot: QuatArr | null }[];
 }
@@ -2376,7 +2589,9 @@ function readSave(): SaveData | null {
 /** いまの状態を保存できるか（抽選やゴールドラッシュの途中は、結果が失われるので保存しない） */
 function saveBlockedReason(): string | null {
   if (jp.active) return "JP 抽選中";
+  if (grandActive) return `${GRAND_NAME}中`;
   if (sweep) return `${SWEEP_NAME}中`;
+  if (wave) return `${WAVE_NAME}中`;
   return null;
 }
 
@@ -2402,6 +2617,10 @@ function saveGame(): boolean {
     sevenCount,
     unlocked: [...unlockedKinds],
     continueUsed,
+    slotSeen: [...slotSeen],
+    bonusGot: [...bonusGot],
+    jpSeen: [...jpSeen],
+    grandDone,
     coins: coins.map((c) => {
       const t = c.translation();
       const q = c.rotation();
@@ -2471,6 +2690,16 @@ function loadGame(data: SaveData): void {
   unlockedKinds.clear();
   for (const name of data.unlocked ?? BONUS_KINDS.map((k) => k.name)) unlockedKinds.add(name);
   continueUsed = data.continueUsed ?? false;
+  // 古い保存データでは、初回 ×2 はもう使ったものとして扱う（すでに遊んでいた分に後から付けないため）
+  slotSeen.clear();
+  for (const i of data.slotSeen ?? PAYOUTS.map((_, i) => i)) slotSeen.add(i);
+  bonusGot.clear();
+  for (const name of data.bonusGot ?? ALL_KINDS.map((k) => k.name)) bonusGot.add(name);
+  jpSeen.clear();
+  for (const r of data.jpSeen ?? JP_RANKS) jpSeen.add(r);
+  // すでにすべて解放済みの古い保存データでは、全段一掃は済んだものとする（読み込んだだけで起きないように）
+  grandDone = data.grandDone ?? allRevealed();
+  nextWaveAt = waveTargetAfter(won);
   pusherPhase = data.pusherPhase;
   pusherBody.setTranslation({ x: 0, y: PUSHER_CENTER_Y, z: pusherFrontZ(pusherPhase) - PUSHER_HALF_D }, true);
   applyStage();
@@ -2734,6 +2963,7 @@ function stepPhysics(): void {
   stepJackpot();
   stepBonusItems();
   stepSweep();
+  stepWave();
   world.step(eventQueue);
 
   eventQueue.drainCollisionEvents((h1, h2, started) => {
@@ -2788,6 +3018,8 @@ function stepPhysics(): void {
   if (!warmingUp) {
     checkSpecialUnlock();
     checkBonusUnlocks();
+    checkGrand();
+    checkWave();
   }
 }
 
@@ -2849,6 +3081,17 @@ if (import.meta.env.DEV) {
     },
     /** ゴールドラッシュする（手持ちが足りなければ何もしない） */
     sweep: () => startSweep(),
+    /** ビッグウェーブを起こす */
+    wave: () => startWave(nextWaveAt),
+    /** 全段一掃（ゴッド・ストーム）を起こす */
+    grand: () => startGrand(),
+    /** 「？？？」をすべて解放した状態にする（ボーナス物は台に出さない。全段一掃が起きるのを試すときに使う） */
+    revealAll: () => {
+      for (const u of BONUS_UNLOCKS) unlockedKinds.add(u.name);
+      specialUnlocked = true;
+      PAYOUTS.forEach((_, i) => slotSeen.add(i));
+      JP_RANKS.forEach((r) => jpSeen.add(r));
+    },
     /** フィーバーを始める */
     fever: () => startFever(),
     /** サイド落ちの枚数を増やす（フィギュアの出現を試すときに使う） */
@@ -2919,6 +3162,7 @@ function frame(now: number): void {
   pusherMesh.position.set(pp.x, pp.y, pp.z);
   for (const b of bonusItems) b.syncMesh();
   syncSweepMesh();
+  syncWaveMesh();
   jp.syncMesh();
   updateCamera(animDt);
   for (const l of launchers) l.syncMesh();
