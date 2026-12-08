@@ -234,3 +234,72 @@ export function playSweep(): void {
   [784, 988, 1175, 1568].forEach((f, i) => tone(f, 0.3 + i * 0.08, 0.18, "square", 0.04));
   for (const f of [523, 784, 1047]) tone(f, 1.6, 0.6, "triangle", 0.07);
 }
+
+// ---------------------------------------------------------------
+// バトルモードの音
+// ---------------------------------------------------------------
+
+/** 攻撃が当たったときの「ドカッ」という音（combo が大きいほど高く鳴る） */
+export function playHit(combo = 1): void {
+  if (!ctx || !master || ctx.state !== "running") return;
+  const t = ctx.currentTime;
+  // 打撃の雑音
+  const len = Math.floor(ctx.sampleRate * 0.12);
+  const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+  const data = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len) ** 2;
+  const noise = ctx.createBufferSource();
+  noise.buffer = buf;
+  const low = ctx.createBiquadFilter();
+  low.type = "lowpass";
+  low.frequency.value = 1800;
+  const ng = ctx.createGain();
+  ng.gain.value = 0.35;
+  noise.connect(low).connect(ng).connect(master);
+  noise.start(t);
+  const up = Math.min(6, combo - 1) * 40;
+  tone(180 + up, 0, 0.16, "square", 0.08, 60);
+}
+
+/** 攻撃をかわしたときの「ヒュン」という音 */
+export function playDodge(): void {
+  tone(900, 0, 0.18, "sine", 0.08, 2400);
+}
+
+/** スキルを使ったときの、上がっていく音 */
+export function playSkill(): void {
+  [523, 784, 1047, 1568].forEach((f, i) => tone(f, i * 0.06, 0.2, "square", 0.05));
+  tone(200, 0, 0.5, "sawtooth", 0.03, 800);
+}
+
+/** HP が回復したときの音 */
+export function playHeal(): void {
+  [784, 988, 1319, 1568].forEach((f, i) => tone(f, i * 0.08, 0.25, "triangle", 0.07));
+}
+
+/** ターンが変わったときの音 */
+export function playTurn(): void {
+  tone(660, 0, 0.1, "square", 0.05);
+  tone(990, 0.1, 0.18, "square", 0.05);
+}
+
+/** 勝ったときのファンファーレ */
+export function playVictory(): void {
+  const melody = [523, 659, 784, 1047, 988, 1047, 1319];
+  const times = [0, 0.14, 0.28, 0.42, 0.7, 0.84, 1.0];
+  melody.forEach((f, i) => tone(f, times[i], i === melody.length - 1 ? 1.2 : 0.16, "square", 0.06));
+  for (const f of [523, 659, 784, 1047]) tone(f, 1.0, 1.4, "triangle", 0.05);
+}
+
+/** 負けたときの、下がっていく音 */
+export function playDefeat(): void {
+  [523, 466, 415, 349].forEach((f, i) => tone(f, i * 0.28, 0.32, "triangle", 0.08));
+  tone(262, 1.12, 1.0, "triangle", 0.08, 180);
+}
+
+/** HP が 0 になった瞬間の、重く響く音（スローモーションに合わせて低く長く鳴らす） */
+export function playKo(): void {
+  playHit(7);
+  tone(90, 0, 1.6, "sawtooth", 0.07, 40);
+  tone(1200, 0.05, 1.2, "triangle", 0.05, 300);
+}

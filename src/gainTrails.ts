@@ -90,6 +90,12 @@ export class GainTrails {
     });
   }
 
+  /** 飛んでいる途中の光を、着いたときの処理をせずにすべて消す（試合をやり直すときなど） */
+  clear(): void {
+    this.trails.length = 0;
+    this.bursts.length = 0;
+  }
+
   /** 毎フレーム呼ぶ：光を進めて描く */
   update(dt: number): void {
     const g = this.g;

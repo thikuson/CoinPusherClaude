@@ -3080,14 +3080,30 @@ function showTitle(): void {
       `保存日時 ${d.toLocaleString("ja-JP")}<br>` +
       `手持ち ${data.credit} 枚・獲得 ${data.won} 枚・LEVEL ${levelOf(data.sweepCount)}`;
   }
+  // メニュー：フリーモード（はじめから・つづきから）と、バトルモード（CPU との対戦）
   title.innerHTML =
     `<h1>コイン落とし</h1>` +
+    `<div class="modes">` +
+    `<section class="mode free">` +
+    `<h2>フリーモード</h2>` +
+    `<p class="desc">自由にコインを落として、獲得枚数を増やそう</p>` +
     `<div class="buttons">` +
     `<button id="newGame">はじめから</button>` +
     `<button id="continueGame" ${data ? "" : "disabled"}>つづきから</button>` +
     `</div>` +
-    `<div class="saveInfo">${info}</div>`;
+    `<div class="saveInfo">${info}</div>` +
+    `</section>` +
+    `<section class="mode battle">` +
+    `<h2>バトルモード</h2>` +
+    `<p class="desc">CPU と交互にコインを落として、キャラクター同士で戦おう</p>` +
+    `<div class="buttons"><button id="battleGame">バトル開始</button></div>` +
+    `</section>` +
+    `</div>`;
   document.body.appendChild(title);
+  // バトルモードは台の作りが違うので、URL に ?battle を付けて読み込み直す（entry.ts で振り分ける）
+  title.querySelector("#battleGame")!.addEventListener("click", () => {
+    location.href = `${location.pathname}?battle`;
+  });
   const start = (load: boolean) => {
     unlockAudio();
     if (load && data) loadGame(data);
