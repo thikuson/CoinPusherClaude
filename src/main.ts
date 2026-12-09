@@ -20,7 +20,7 @@ import { JackpotBowl, type Pocket } from "./jackpot";
 import { GainTrails, type ScreenPoint } from "./gainTrails";
 
 // 動作モード（URL の末尾で切り替える）
-//   ?debug：数字キーで効果をすぐに起こす（1 または F：777、2：ゴールドラッシュ、3：ビッグウェーブ、4：ゴッド・ストーム）
+//   ?debug：数字キーで効果をすぐに起こす（1：777、2：ゴールドラッシュ、3：ビッグウェーブ、4：ゴッド・ストーム）
 //   ?demo ：投入機の向きとコインの投入を自動で行う（操作は受け付けない）
 const urlParams = new URLSearchParams(location.search);
 const DEBUG_MODE = urlParams.has("debug");
@@ -1203,6 +1203,10 @@ const COIN_ANGULAR_DAMPING = 2.0; // 回転の減衰（着地した後に転が�
 // すり抜け防止の精密な判定（CCD）は重いので、この速さを超えて動いているコインだけに使う
 const CCD_SPEED = 2.5;
 const CCD_CHECK_INTERVAL = 4; // 何ステップごとに、コインの速さを見て CCD の有無を切り替えるか
+// コインが上へ跳ね上がる速さの上限。プッシャーが押し込んだときに、挟まれたコインが重なりを解こうとして
+// 上へはじき出されることがある（物理の刻みが粗いほど強く出る）ので、上向きの速さだけを抑える。
+// この速さだと、跳ねても高さはコインの厚さほど（約 0.07）にしかならない
+const POP_MAX_VY = 2.0;
 
 /**
  * コインを 1 枚追加する
@@ -1699,7 +1703,7 @@ window.addEventListener("keydown", (ev) => {
     return;
   }
   // デバッグモード：確かめるまでに時間のかかる効果を、数字キーですぐに起こす
-  //   1（または F）：777、2：ゴールドラッシュ、3：ビッグウェーブ、4：ゴッド・ストーム
+  //   1：777、2：ゴールドラッシュ、3：ビッグウェーブ、4：ゴッド・ストーム
   if (DEBUG_MODE && /^(Digit|Numpad)[234]$/.test(ev.code)) {
     unlockAudio();
     if (ev.repeat || halted) return;
@@ -1709,9 +1713,9 @@ window.addEventListener("keydown", (ev) => {
     else startDebugGrand();
     return;
   }
-  // 1（または F）：コインがチェッカーを 5 枚通ったのと同じ扱いにする
+  // 1：コインがチェッカーを 5 枚通ったのと同じ扱いにする
   // （獲得と手持ちが 5 枚増え、スロットが 1 回分たまる）。次に回るスロットは必ず 777 がそろう
-  if (DEBUG_MODE && (ev.code === "Digit1" || ev.code === "Numpad1" || ev.code === "KeyF")) {
+  if (DEBUG_MODE && (ev.code === "Digit1" || ev.code === "Numpad1")) {
     unlockAudio();
     if (ev.repeat) return;
     slot.forceNext(0);
@@ -1861,7 +1865,8 @@ slot.onWin = (n, symbol) => {
 };
 
 const JP_RANKS = ["A", "B", "C", "D"] as const;
-// 玉が入ったことのある JP 抽選のランク（払い出し表で「？？？」を外し、初回だけ払い出しを 2 倍にする）
+// 玉が入ったことのある JP 抽選のランク（払い出し表で「？？？」を外し、初回だけ払い出しを 2 倍にする）。
+// JP の穴も、玉が入ったら "JP" を加えて表の「？？？」を外す（JP は枚数が多いので、初回 ×2 にはしない）
 const jpSeen = new Set<string>();
 
 /** JP 抽選の穴のランクごとの払い出し枚数（ゴールドラッシュ 0 回のとき） */
@@ -1879,6 +1884,7 @@ jp.onResult = (pocket) => {
   if (pocket === "JP") {
     const n = Math.floor(jpPool);
     payoutLeft += n;
+    jpSeen.add("JP");
     jpPool = jpBase();
     slot.announce("JACKPOT!!", `+${n} 枚`, 7);
     playJackpot();
@@ -2373,7 +2379,8 @@ function allRevealed(): boolean {
     BONUS_UNLOCKS.every((u) => unlockedKinds.has(u.name)) &&
     specialUnlocked &&
     PAYOUTS.every((_, i) => slotSeen.has(i)) &&
-    JP_RANKS.every((r) => jpSeen.has(r))
+    JP_RANKS.every((r) => jpSeen.has(r)) &&
+    jpSeen.has("JP")
   );
 }
 
@@ -2624,7 +2631,8 @@ function updateInfo(): void {
   // 出現するまでは名前と枚数の代わりに「？？？」と 777 の回数を出す
   const kinds = [...BONUS_KINDS, SPECIAL_KIND].sort((a, b) => bonusValue(b) - bonusValue(a));
   const rows = [
-    head("ボーナス物"),
+    // 見出しには、台に出てくるボーナス物の合計の数（最初の 1 個＋解放・レベルアップで増えた数）を出す
+    head(`ボーナス物（合計 ${bonusItems.length} 個）`),
     ...kinds.map((k) => {
       const u = BONUS_UNLOCKS.find((x) => x.name === k.name);
       if (u && !unlockedKinds.has(k.name)) {
@@ -2649,9 +2657,13 @@ function updateInfo(): void {
         : `<tr class="locked"><td colspan="3"><div class="lockedRow"><span>？？？</span><span>初回 ×2</span></div></td></tr>`,
     ),
   );
-  // JP 抽選の穴（ランク）ごとの払い出し枚数。まだ玉が入ったことのないランクは「？？？」にして隠す
+  // JP 抽選の穴（ランク）ごとの払い出し枚数。まだ玉が入ったことのないランクは「？？？」にして隠す。
+  // JP の行は、いまたまっている JP の枚数を出す（JP は初回 ×2 にしないので、隠している間も印は出さない）
   rows.push(
     head("JP 抽選"),
+    jpSeen.has("JP")
+      ? row("JP", Math.floor(jpPool), "special")
+      : `<tr class="locked"><td colspan="3"><div class="lockedRow"><span>？？？</span><span></span></div></td></tr>`,
     ...JP_RANKS.map((r) =>
       jpSeen.has(r)
         ? row(`${r} ランク`, pocketValue(r))
@@ -2824,7 +2836,7 @@ function loadGame(data: SaveData): void {
   bonusGot.clear();
   for (const name of data.bonusGot ?? ALL_KINDS.map((k) => k.name)) bonusGot.add(name);
   jpSeen.clear();
-  for (const r of data.jpSeen ?? JP_RANKS) jpSeen.add(r);
+  for (const r of data.jpSeen ?? [...JP_RANKS, "JP"]) jpSeen.add(r);
   // すでにすべて解放済みの古い保存データでは、全段一掃は済んだものとする（読み込んだだけで起きないように）
   grandDone = data.grandDone ?? allRevealed();
   nextWaveAt = waveTargetAfter(won);
@@ -3158,11 +3170,13 @@ function stepPhysics(): void {
     }
   });
 
-  // 速く動いているコインだけ CCD を有効にする（台の上で押されているだけのコインには使わない）
+  // コインの跳ね上がりを抑え、速く動いているコインだけ CCD を有効にする
+  // （台の上で押されているだけのコインには CCD を使わない）
   ccdTick = (ccdTick + 1) % CCD_CHECK_INTERVAL;
-  if (ccdTick === 0) {
-    for (const c of coins) {
-      const v = c.linvel();
+  for (const c of coins) {
+    const v = c.linvel();
+    if (v.y > POP_MAX_VY) c.setLinvel({ x: v.x, y: POP_MAX_VY, z: v.z }, true);
+    if (ccdTick === 0) {
       const fast = v.x * v.x + v.y * v.y + v.z * v.z > CCD_SPEED * CCD_SPEED;
       if (fast !== c.isCcdEnabled()) c.enableCcd(fast);
     }
@@ -3287,6 +3301,7 @@ if (import.meta.env.DEV) {
       specialUnlocked = true;
       PAYOUTS.forEach((_, i) => slotSeen.add(i));
       JP_RANKS.forEach((r) => jpSeen.add(r));
+      jpSeen.add("JP");
     },
     /** フィーバーを始める */
     fever: () => startFever(),
