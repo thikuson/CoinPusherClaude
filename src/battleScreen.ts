@@ -1,32 +1,66 @@
 // バトルモードの奥の壁のスクリーン
 //
 // スロットの代わりに、左に 1P（プレイヤー）のキャラ、右に CPU のキャラを映す。
-// 受け皿にコインが落ちると、そのターンのキャラが相手へ飛びかかって攻撃し、
+// ダブルスでは、左に 1P とバディ、右に敵の 2 人を映す（2 人目は、重ならないよう斜め後ろに立たせる）。
+// 受け皿にコインが落ちると、そのターンのキャラが狙った相手へ飛びかかって攻撃し、
 // ダメージの数字が飛び出して HP のバーが減る。スキルを使ったときは技名を大きく出す。
 // キャンバスに描いて、3D のスクリーンに貼るテクスチャとして使う
+//
+// キャラの番号は battle.ts の選手の番号と同じ（0：1P、1：敵の 1 人目、2：バディ、3：敵の 2 人目）。
+// 偶数が左のチーム、奇数が右のチーム
 import * as THREE from "three";
 import { type CharDef, type CharId, type Pose, getSprite, SPRITE_W, SPRITE_H } from "./battleChars";
 
 const W = 1024;
 const H = 512;
-const SPRITE_SCALE = 6.5;
-const CHAR_X = [250, 774]; // キャラの中心の x（左が 1P、右が CPU）
-const FEET_Y = 478; // キャラの足もとの y
-const LUNGE = 230; // 攻撃のときに相手の方へ飛び出す距離
+const BASE_SCALE = 6.5; // シングルスのキャラの大きさ（ドット絵の拡大率）
+const STOP_DIST = 294; // 攻撃で飛び出したときに、相手の手前で止まる距離（拡大率 BASE_SCALE のとき）
 const KO_SLOW_TIME = 2.4; // KO のスローモーションの長さ（実際の秒数）
 const KO_SLOW_RATE = 0.2; // スローモーションの速さ（ふだんの何倍か）
+const KO_TEXT_FADE = [0.6, 0.9];
+const FINISHER_HOLD = 0.5; // とどめの攻撃で、カメラがスクリーンへ寄りきるまで待つ秒数（実際の秒数）
+const FINISHER_RATE = 0.45; // とどめの攻撃の、当たるまでの動きの速さ（ふだんの何倍か。当たったあとは KO のスローモーション）
+const FINISHER_DURATION = 0.6; // とどめの攻撃の長さ（ほかの攻撃が控えていても縮めない） // ダブルスで 1 人目が倒れたときの「K.O.」を消し始める時間と、消し終える時間（KO からの時間）
+
+/** キャラの立ち位置（x：体の中心、feet：足もとの y、scale：ドット絵の拡大率） */
+interface Spot {
+  x: number;
+  feet: number;
+  scale: number;
+}
+// シングルス：左右に 1 人ずつ
+const SINGLE_SPOTS: Spot[] = [
+  { x: 250, feet: 478, scale: BASE_SCALE },
+  { x: 774, feet: 478, scale: BASE_SCALE },
+];
+// ダブルス：1 人目を手前の内側、2 人目を斜め後ろ（外側・少し奥）に立たせる。奥の 2 人は少し小さく描く
+const DOUBLE_SPOTS: Spot[] = [
+  { x: 340, feet: 486, scale: 5.2 },
+  { x: 684, feet: 486, scale: 5.2 },
+  { x: 150, feet: 420, scale: 4.6 },
+  { x: 874, feet: 420, scale: 4.6 },
+];
 
 /** 攻撃の動き（体当たり・パンチ・キック） */
 type Motion = "attack" | "punch" | "kick";
 
-interface Attack {
-  attacker: 0 | 1;
-  motion: Motion;
-  finisher: boolean; // この攻撃で KO した（当たったあとはアッパーで突き上げる）
+/** 攻撃の中身（相手・文字・回避・当たったときの処理）。攻撃の動きを始めるときに決める */
+export interface AttackPlan {
+  target: number;
   text: string; // ダメージの数字など
   miss: boolean;
-  combo: number;
+  lethal?: boolean; // この攻撃で相手の HP が 0 になるか（とどめの演出を、攻撃の出だしから見せる）
   onImpact: () => void;
+}
+
+interface Attack {
+  attacker: number;
+  motion: Motion;
+  finisher: boolean; // この攻撃で KO した（当たったあとはアッパーで突き上げる）
+  combo: number;
+  prepare: () => AttackPlan | null;
+  plan: AttackPlan | null; // 決めた中身（決める前は null）
+  hold: number; // とどめの攻撃で、カメラが寄りきるまで動き出さずに待つ残り時間（実際の秒数）
   time: number;
   duration: number;
   hit: boolean; // 当たった瞬間の処理を済ませたか
@@ -49,10 +83,8 @@ interface FloatText {
 }
 
 // 浮かぶ文字の列。キャラの頭の上（お知らせ）と体の上（ダメージ）に分けて、重ならないようにする
-const INFO_Y = 160; // お知らせ（コイン・回復・ガードなど）の文字の中心の y（頭のすぐ上）
 const INFO_SIZE = 44; // スクリーンは画面の上で小さく映るので、大きめにする
 const INFO_MAX = 2; // お知らせの列に同時に出す数
-const DMG_Y = 320; // ダメージの数字の中心の y（体の真ん中あたり）
 const DMG_SIZE = 92;
 const DMG_MAX = 2; // ダメージの列に同時に出す数（古い方は小さく上へずれて消える）
 const COMBO_SHOW_TIME = 1.6; // 最後に当たってから、コンボの数を出しておく秒数
@@ -76,7 +108,7 @@ interface Impact {
 }
 
 interface CutIn {
-  side: 0 | 1;
+  side: 0 | 1; // チーム（帯の色と、滑り込む向き）
   title: string;
   sub: string;
   time: number;
@@ -86,10 +118,10 @@ const landCache = new Map<string, number>();
 
 /**
  * 倒れたキャラ（体の中心を軸に 90° 回したドット絵）を床に着けるために、足もとの位置から下げる量。
- * 回すと、ドット絵の左の端が下になる（1P は左に回し、CPU は左右を反転してから右に回すため）。
+ * 回すと、ドット絵の左の端が下になる（左のチームは左に回し、右のチームは左右を反転してから右に回すため）。
  */
-function landOffset(id: CharId, variant: boolean): number {
-  const key = `${id}:${variant}`;
+function landOffset(id: CharId, variant: boolean, scale: number): number {
+  const key = `${id}:${variant}:${scale}`;
   let v = landCache.get(key);
   if (v === undefined) {
     const sp = getSprite(id, "lose", variant);
@@ -98,60 +130,105 @@ function landOffset(id: CharId, variant: boolean): number {
     let minX = sp.width;
     for (let y = 0; y < sp.height; y++)
       for (let x = 0; x < minX; x++) if (data[(y * sp.width + x) * 4 + 3] > 0) minX = x;
-    const w = SPRITE_W * SPRITE_SCALE;
-    const h = SPRITE_H * SPRITE_SCALE;
-    v = h / 2 - (w / 2 - minX * SPRITE_SCALE);
+    const w = SPRITE_W * scale;
+    const h = SPRITE_H * scale;
+    v = h / 2 - (w / 2 - minX * scale);
     landCache.set(key, v);
   }
   return v;
+}
+
+/** キャラの番号からチームを求める（偶数が左、奇数が右） */
+function teamOf(i: number): 0 | 1 {
+  return (i % 2) as 0 | 1;
 }
 
 export class BattleScreen {
   readonly texture: THREE.CanvasTexture;
   private readonly canvas = document.createElement("canvas");
   private readonly g: CanvasRenderingContext2D;
-  private readonly hp = [0, 0]; // 表示している HP（なめらかに減らす）
-  private readonly hpLag = [0, 0]; // 少し遅れて減る白いバー（減った量がわかるように）
-  private readonly hpTarget = [0, 0];
+  private readonly n: number; // キャラの人数（2 か 4）
+  private readonly doubles: boolean;
+  private readonly spots: Spot[];
+  private readonly floorY: number; // 床の上端の y
+  private readonly infoSize: number;
+  private readonly dmgSize: number;
+  private readonly hp: number[]; // 表示している HP（なめらかに減らす）
+  private readonly hpLag: number[]; // 少し遅れて減る白いバー（減った量がわかるように）
+  private readonly hpTarget: number[];
   private readonly maxHp: number[];
   private readonly attacks: Attack[] = [];
   private readonly floats: FloatText[] = [];
   private readonly spillCoins: SpillCoin[] = [];
   private readonly impacts: Impact[] = [];
-  private readonly skillTime = [0, 0]; // スキルを使って力をためている残り時間
-  private readonly motionBag: Motion[][] = [[], []]; // これから出す攻撃の動き（キャラごと）
-  private readonly lastMotion: (Motion | null)[] = [null, null]; // 直前に出した攻撃の動き
+  private readonly skillTime: number[]; // スキルを使って力をためている残り時間
+  private readonly motionBag: Motion[][]; // これから出す攻撃の動き（キャラごと）
+  private readonly lastMotion: (Motion | null)[]; // 直前に出した攻撃の動き
   private cutIn: CutIn | null = null;
   private combo: { side: 0 | 1; n: number; time: number } | null = null; // 真ん中に出すコンボの数
-  private readonly hurt = [0, 0]; // ダメージを受けて揺れている残り時間
-  private readonly dodge = [0, 0]; // 回避して跳ねている残り時間
-  private readonly glow = [0, 0]; // 回復などで光っている残り時間
+  private readonly hurt: number[]; // ダメージを受けて揺れている残り時間
+  private readonly dodge: number[]; // 回避して跳ねている残り時間
+  private readonly glow: number[]; // 回復などで光っている残り時間
   private time = 0;
   turn = 1;
   maxTurn = 30;
-  owner: -1 | 0 | 1 = -1; // いまのターンのキャラ（-1 ならどちらでもない）
-  result: -1 | 0 | 1 | 2 = -1; // 勝負の結果（0：1P の勝ち、1：CPU の勝ち、2：引き分け、-1：勝負中）
+  owner = -1; // いまのターンのキャラ（-1 ならだれでもない）
+  result: -1 | 0 | 1 | 2 = -1; // 勝負の結果（0：左のチームの勝ち、1：右のチームの勝ち、2：引き分け、-1：勝負中）
   celebrate = false; // 勝ったキャラが喜び、負けたキャラがうなだれるか（「YOU WIN」などが出てから）
   message = ""; // 画面の中央に出す短い文字（「あなたのターン」など）
   showVs = true; // 真ん中に「VS」を出すか（試合の始めだけ出す）
-  private koSide: -1 | 0 | 1 = -1; // HP が 0 になったキャラ
-  private koTime = 0; // KO してからの時間（スローモーションの中の時間）
+  targetMark = -1; // 1P が狙っている相手（頭の上に印を出す。-1 なら出さない）
+  private readonly koTime: number[]; // KO してからの時間（スローモーションの中の時間。-1 なら倒れていない）
+  private lastKo = -1; // 最後に倒れたキャラ（「K.O.」の文字を出す）
+  private finalKo = false; // 勝負が決まる KO があったか（そのあとの攻撃は演出しない）
   private slowLeft = 0; // スローモーションの残り時間（実際の秒数）
+  /** とどめの攻撃が動き出す前に呼ぶ（battle.ts で、カメラをスクリーンへ寄せ始める） */
+  onFinisher: ((target: number) => void) | null = null;
 
-  constructor(private readonly chars: [CharDef, CharDef]) {
+  constructor(private readonly chars: CharDef[]) {
     this.canvas.width = W;
     this.canvas.height = H;
     this.g = this.canvas.getContext("2d")!;
     this.texture = new THREE.CanvasTexture(this.canvas);
     this.texture.colorSpace = THREE.SRGBColorSpace;
+    this.n = chars.length;
+    this.doubles = this.n > 2;
+    this.spots = this.doubles ? DOUBLE_SPOTS : SINGLE_SPOTS;
+    this.floorY = this.doubles ? 392 : 458;
+    this.infoSize = this.doubles ? 34 : INFO_SIZE;
+    this.dmgSize = this.doubles ? 76 : DMG_SIZE;
+    const fill = (v: number) => chars.map(() => v);
     this.maxHp = chars.map((c) => c.maxHp);
-    for (const i of [0, 1]) {
-      this.hp[i] = this.hpLag[i] = this.hpTarget[i] = chars[i].maxHp;
-    }
+    this.hp = chars.map((c) => c.maxHp);
+    this.hpLag = chars.map((c) => c.maxHp);
+    this.hpTarget = chars.map((c) => c.maxHp);
+    this.skillTime = fill(0);
+    this.hurt = fill(0);
+    this.dodge = fill(0);
+    this.glow = fill(0);
+    this.koTime = fill(-1);
+    this.motionBag = chars.map(() => []);
+    this.lastMotion = chars.map(() => null);
+  }
+
+  /** キャラの絵の高さ */
+  private heightOf(i: number): number {
+    return SPRITE_H * this.spots[i].scale;
+  }
+
+  /** お知らせの文字の y（頭の上。奥のキャラは、手前のキャラの文字と重ならないよう、さらに上） */
+  private infoY(i: number): number {
+    const s = this.spots[i];
+    return s.feet - this.heightOf(i) - (this.doubles && i >= 2 ? 62 : 32);
+  }
+
+  /** ダメージの数字の y（体の真ん中あたり） */
+  private dmgY(i: number): number {
+    return this.spots[i].feet - this.heightOf(i) * 0.55;
   }
 
   /** HP を設定する（表示はなめらかに追いかける） */
-  setHp(side: 0 | 1, hp: number): void {
+  setHp(side: number, hp: number): void {
     if (hp > this.hpTarget[side]) this.glow[side] = 0.6;
     this.hpTarget[side] = hp;
   }
@@ -162,22 +239,23 @@ export class BattleScreen {
   }
 
   /**
-   * 攻撃の演出を順番待ちに加える。当たった瞬間に onImpact が呼ばれる（そこで HP を減らす）
-   * @param text 相手の上に出す文字（ダメージの数字）
+   * 攻撃の演出を順番待ちに加える。
+   * 動きを始めるときに prepare を呼んで、相手とダメージを決める（null を返したら、その攻撃は取りやめる）。
+   * 当たった瞬間に、決めた中身の onImpact が呼ばれる（そこで HP を減らす）
    */
-  attack(attacker: 0 | 1, text: string, miss: boolean, combo: number, onImpact: () => void, motion?: Motion): void {
+  attack(attacker: number, combo: number, prepare: () => AttackPlan | null, motion?: Motion): void {
     // 勝負がついたあとに届いた攻撃は、演出しない（勝ったキャラが喜ぶ場面を邪魔しない）
-    if (this.koSide >= 0 || this.result >= 0) return;
+    if (this.finalKo || this.result >= 0) return;
     // 動きを指定しなければ、体当たり・パンチ・キックを順に織り交ぜる
     const m = motion ?? this.nextMotion(attacker);
-    this.attacks.push({ attacker, motion: m, finisher: false, text, miss, combo, onImpact, time: 0, duration: 0, hit: false });
+    this.attacks.push({ attacker, motion: m, finisher: false, combo, prepare, plan: null, hold: 0, time: 0, duration: 0, hit: false });
   }
 
   /**
    * 次の攻撃の動き。体当たり・パンチ・キックの 3 つを袋に入れて混ぜ、順に取り出す
    * （3 回ごとに 3 つとも必ず出る。袋を入れ替えるときも、直前と同じ動きが続かないようにする）
    */
-  private nextMotion(side: 0 | 1): Motion {
+  private nextMotion(side: number): Motion {
     const bag = this.motionBag[side];
     if (bag.length === 0) {
       const all: Motion[] = ["attack", "punch", "kick"];
@@ -194,15 +272,16 @@ export class BattleScreen {
   }
 
   /** スキルを使ったときの、力をためる動き */
-  skillPose(side: 0 | 1): void {
+  skillPose(side: number): void {
     this.skillTime[side] = 1.4;
   }
 
   /** 攻撃を受けたキャラから、コインがこぼれ落ちる（「コイン −○」と出し、コインが床の下へ落ちていく） */
-  spill(side: 0 | 1, n: number): void {
-    const x0 = CHAR_X[side];
-    const y0 = FEET_Y - (SPRITE_H * SPRITE_SCALE) / 2;
-    const away = side === 0 ? -1 : 1; // 攻撃してきた相手と反対の方へ飛ぶ
+  spill(side: number, n: number): void {
+    const s = this.spots[side];
+    const x0 = s.x;
+    const y0 = s.feet - this.heightOf(side) / 2;
+    const away = teamOf(side) === 0 ? -1 : 1; // 攻撃してきた相手と反対の方へ飛ぶ
     for (let i = 0; i < n * 3; i++) {
       this.spillCoins.push({
         x: x0 + (Math.random() - 0.5) * 60,
@@ -219,7 +298,7 @@ export class BattleScreen {
       live.count += n;
       live.time = Math.min(live.time, 0.12);
     } else {
-      this.pushFloat(`info${side}`, CHAR_X[side], INFO_Y, "コイン", "#ff8060", INFO_SIZE, true, 1.5, INFO_MAX);
+      this.pushFloat(`info${side}`, s.x, this.infoY(side), "コイン", "#ff8060", this.infoSize, true, 1.5, INFO_MAX);
       const f = this.floats[this.floats.length - 1];
       f.kind = "spill";
       f.count = n;
@@ -227,8 +306,9 @@ export class BattleScreen {
   }
 
   /** キャラの上に文字を浮かべる（回復の数字など） */
-  popText(side: 0 | 1, text: string, color: string, size = INFO_SIZE): void {
-    this.pushFloat(`info${side}`, CHAR_X[side], INFO_Y, text, color, Math.max(INFO_SIZE - 6, Math.min(size, INFO_SIZE)), true, 1.5, INFO_MAX);
+  popText(side: number, text: string, color: string, size = INFO_SIZE): void {
+    const sz = Math.max(this.infoSize - 6, Math.min(size, this.infoSize));
+    this.pushFloat(`info${side}`, this.spots[side].x, this.infoY(side), text, color, sz, true, 1.5, INFO_MAX);
   }
 
   /**
@@ -251,35 +331,41 @@ export class BattleScreen {
   }
 
   /** 光らせる（回復やバフのとき） */
-  flash(side: 0 | 1): void {
+  flash(side: number): void {
     this.glow[side] = 0.8;
   }
 
-  /** スキルの技名を大きく出す */
-  showCutIn(side: 0 | 1, title: string, sub: string): void {
-    this.cutIn = { side, title, sub, time: 0 };
+  /** スキルの技名を大きく出す（帯の色は、使ったキャラのチームの色） */
+  showCutIn(side: number, title: string, sub: string): void {
+    this.cutIn = { side: teamOf(side), title, sub, time: 0 };
   }
 
   /** キャラの体の中心の、スクリーン上の位置（0〜1。光の軌跡の目的地に使う） */
-  charUV(side: 0 | 1): { u: number; v: number } {
-    return { u: CHAR_X[side] / W, v: (FEET_Y - (SPRITE_H * SPRITE_SCALE) / 2) / H };
+  charUV(side: number): { u: number; v: number } {
+    const s = this.spots[side];
+    return { u: s.x / W, v: (s.feet - this.heightOf(side) / 2) / H };
   }
 
   /**
    * HP が 0 になった瞬間の演出を始める。しばらくスローモーションになり、
    * 倒れたキャラが吹き飛び、「K.O.」の文字が出る
+   * @param final 勝負が決まる KO か（ダブルスで 1 人目が倒れたときは false。試合は続く）
    */
-  ko(side: 0 | 1): void {
-    this.koSide = side;
-    this.koTime = 0;
+  ko(side: number, final: boolean): void {
+    this.koTime[side] = 0;
+    this.lastKo = side;
     this.slowLeft = KO_SLOW_TIME;
     // 勝負がついたので、今の 1 発のあとに控えている攻撃は取りやめる
-    this.attacks.splice(1);
+    // （試合が続くときは残す。控えている攻撃は、動き始めるときにまだ戦える相手を狙い直す）
+    if (final) {
+      this.finalKo = true;
+      this.attacks.splice(1);
+    }
     // とどめの 1 発は、当たったあとアッパーで突き上げる
     const a = this.attacks[0];
-    if (a && a.attacker !== side) {
+    if (a && a.plan && a.plan.target === side) {
       a.finisher = true;
-      this.impacts.push({ x: CHAR_X[side], y: FEET_Y - 200, big: true, time: 0 });
+      this.impacts.push({ x: this.spots[side].x, y: this.spots[side].feet - 200 * (this.spots[side].scale / BASE_SCALE), big: true, time: 0 });
     }
   }
 
@@ -293,9 +379,9 @@ export class BattleScreen {
     // KO の直後はスローモーションにする
     const dt = this.slowLeft > 0 ? realDt * KO_SLOW_RATE : realDt;
     this.slowLeft = Math.max(0, this.slowLeft - realDt);
-    if (this.koSide >= 0) this.koTime += dt;
+    for (let i = 0; i < this.n; i++) if (this.koTime[i] >= 0) this.koTime[i] += dt;
     this.time += dt;
-    for (const i of [0, 1]) {
+    for (let i = 0; i < this.n; i++) {
       // 表示する HP を目標へ近づける。白いバーは少し遅れて追いかける
       const d = this.hpTarget[i] - this.hp[i];
       this.hp[i] += d * Math.min(1, dt * 10);
@@ -307,25 +393,50 @@ export class BattleScreen {
       this.dodge[i] = Math.max(0, this.dodge[i] - dt);
       this.glow[i] = Math.max(0, this.glow[i] - dt);
     }
+    // 先頭の攻撃の中身（相手とダメージ）を決める。相手がいなければ取りやめて、次の攻撃へ
+    while (this.attacks.length > 0 && !this.attacks[0].plan) {
+      const head = this.attacks[0];
+      const plan = head.prepare();
+      if (!plan) {
+        this.attacks.shift();
+        continue;
+      }
+      head.plan = plan;
+      if (plan.lethal && !plan.miss) {
+        // とどめの攻撃：カメラがスクリーンへ寄りきるまで構えて待ち、ゆっくり飛び込んでからアッパーで突き上げる
+        // （当たる前からとどめとわかっているので、アッパーの出だしをカメラが寄った状態で見せられる）
+        head.finisher = true;
+        head.motion = "punch";
+        head.hold = FINISHER_HOLD;
+        head.duration = FINISHER_DURATION;
+        this.onFinisher?.(plan.target);
+      }
+    }
     // 先頭の攻撃を進める。順番待ちが多いときは速く進めて、ため込みすぎないようにする
     const a = this.attacks[0];
-    if (a) {
+    if (a && a.plan) {
+      const p = a.plan;
       if (a.duration === 0) a.duration = Math.max(0.2, 0.55 / (1 + 0.3 * (this.attacks.length - 1)));
-      a.time += dt;
+      if (a.hold > 0) a.hold = Math.max(0, a.hold - realDt);
+      // とどめの攻撃は、当たるまで少しゆっくり動かす（当たったあとは KO のスローモーション）
+      else a.time += a.finisher && !a.hit && this.slowLeft <= 0 ? realDt * FINISHER_RATE : dt;
       if (!a.hit && a.time >= a.duration * 0.5) {
         a.hit = true;
-        const def = (1 - a.attacker) as 0 | 1;
-        if (a.miss) {
+        const def = p.target;
+        const ds = this.spots[def];
+        const k = ds.scale / BASE_SCALE;
+        if (p.miss) {
           this.dodge[def] = 0.45;
-          this.pushFloat(`dmg${def}`, CHAR_X[def], DMG_Y, "MISS!", "#70e8ff", DMG_SIZE * 0.8, false, 1.0, DMG_MAX);
+          this.pushFloat(`dmg${def}`, ds.x, this.dmgY(def), "MISS!", "#70e8ff", this.dmgSize * 0.8, false, 1.0, DMG_MAX);
         } else {
           this.hurt[def] = 0.35;
-          this.impacts.push({ x: CHAR_X[def] - (def === 0 ? -1 : 1) * 40, y: FEET_Y - (a.motion === "kick" ? 150 : 190), big: false, time: 0 });
-          this.pushFloat(`dmg${def}`, CHAR_X[def], DMG_Y, a.text, "#ffe040", DMG_SIZE, false, 1.1, DMG_MAX);
+          const dir = teamOf(def) === 0 ? 1 : -1;
+          this.impacts.push({ x: ds.x + dir * 40 * k, y: ds.feet - (a.motion === "kick" ? 150 : 190) * k, big: false, time: 0 });
+          this.pushFloat(`dmg${def}`, ds.x, this.dmgY(def), p.text, "#ffe040", this.dmgSize, false, 1.1, DMG_MAX);
         }
         // コンボの数は、浮かぶ文字にせず、真ん中に 1 つだけ出して数を更新する
-        if (a.combo >= 2) this.combo = { side: a.attacker, n: a.combo, time: 0 };
-        a.onImpact();
+        if (a.combo >= 2) this.combo = { side: teamOf(a.attacker), n: a.combo, time: 0 };
+        p.onImpact();
       }
       if (a.time >= a.duration) this.attacks.shift();
     }
@@ -360,6 +471,17 @@ export class BattleScreen {
     this.texture.needsUpdate = true;
   }
 
+  /** 「K.O.」の文字の濃さ（0 なら出さない）。勝負が決まった KO は出したまま、ダブルスの 1 人目はしばらくして消す */
+  private koTextAlpha(): number {
+    if (this.lastKo < 0) return 0;
+    const t = this.koTime[this.lastKo];
+    if (t < 0.15) return 0;
+    const k = Math.min(1, (t - 0.15) / 0.15);
+    if (this.finalKo) return k;
+    const [a, b] = KO_TEXT_FADE;
+    return k * Math.max(0, Math.min(1, (b - t) / (b - a)));
+  }
+
   private draw(): void {
     const g = this.g;
     // 背景：夜空の闘技場
@@ -373,39 +495,47 @@ export class BattleScreen {
     g.fillStyle = "rgba(255, 255, 255, 0.7)";
     for (let i = 0; i < 40; i++) {
       const x = (i * 211) % W;
-      const y = 90 + ((i * 97) % 220);
+      const y = 90 + ((i * 97) % (this.floorY - 140));
       const tw = 0.5 + 0.5 * Math.sin(this.time * 2 + i);
       g.globalAlpha = 0.3 + 0.6 * tw;
       g.fillRect(x, y, 3, 3);
     }
     g.globalAlpha = 1;
     // 床
-    const floor = g.createLinearGradient(0, FEET_Y - 30, 0, H);
+    const floor = g.createLinearGradient(0, this.floorY - 10, 0, H);
     floor.addColorStop(0, "#6a3a2a");
     floor.addColorStop(1, "#2a1410");
     g.fillStyle = floor;
-    g.fillRect(0, FEET_Y - 20, W, H - FEET_Y + 20);
+    g.fillRect(0, this.floorY, W, H - this.floorY);
     g.fillStyle = "rgba(255, 220, 160, 0.25)";
-    g.fillRect(0, FEET_Y - 20, W, 4);
+    g.fillRect(0, this.floorY, W, 4);
 
     // ターンのキャラの足もとを光らせる
     if (this.owner >= 0 && this.result < 0) {
-      const x = CHAR_X[this.owner];
-      const r = g.createRadialGradient(x, FEET_Y, 10, x, FEET_Y, 170);
+      const s = this.spots[this.owner];
+      const k = s.scale / BASE_SCALE;
+      const r = g.createRadialGradient(s.x, s.feet, 10, s.x, s.feet, 170 * k);
       const a = 0.45 + 0.2 * Math.sin(this.time * 6);
       r.addColorStop(0, `rgba(255, 220, 80, ${a})`);
       r.addColorStop(1, "rgba(255, 220, 80, 0)");
       g.fillStyle = r;
-      g.fillRect(x - 180, FEET_Y - 80, 360, 120);
+      g.fillRect(s.x - 180 * k, s.feet - 80 * k, 360 * k, 120 * k);
     }
 
-    // キャラ
-    for (const i of [0, 1] as const) this.drawChar(i);
+    // キャラ：奥のキャラから描き、攻撃しているキャラはいちばん手前に描く（相手へ向かって飛び出すため）
+    const attacker = this.attacks[0]?.plan ? this.attacks[0].attacker : -1;
+    const order = this.chars.map((_, i) => i).sort((a, b) => {
+      if (a === attacker) return 1;
+      if (b === attacker) return -1;
+      return this.spots[a].feet - this.spots[b].feet;
+    });
+    for (const i of order) this.drawChar(i);
+    this.drawTargetMark();
     this.drawImpacts();
     this.drawSpillCoins();
 
     // HP のバーと名前
-    for (const i of [0, 1] as const) this.drawHpBar(i);
+    for (let i = 0; i < this.n; i++) this.drawHpBar(i);
 
     // 真ん中：ターン数と VS
     g.textAlign = "center";
@@ -417,7 +547,7 @@ export class BattleScreen {
     g.fillStyle = "rgba(255, 210, 80, 0.9)";
     g.strokeStyle = "#3a1000";
     g.lineWidth = 6;
-    if (this.koSide < 0) {
+    if (this.koTextAlpha() <= 0) {
       if (this.combo) this.drawCombo(this.combo);
       else if (this.showVs) {
         g.strokeText("VS", W / 2, 250);
@@ -434,7 +564,7 @@ export class BattleScreen {
     if (this.message) {
       g.fillStyle = "rgba(0, 0, 0, 0.55)";
       g.fillRect(0, 300, W, 90);
-      g.font = "900 54px sans-serif";
+      g.font = `900 ${this.doubles ? 46 : 54}px sans-serif`;
       g.fillStyle = "#ffffff";
       g.fillText(this.message, W / 2, 346);
     }
@@ -443,17 +573,18 @@ export class BattleScreen {
     if (this.cutIn) this.drawCutIn(this.cutIn);
 
     // KO の瞬間：画面を白く光らせ、「K.O.」の文字を大きく出す
-    if (this.koSide >= 0) {
-      const t = this.koTime;
+    if (this.lastKo >= 0) {
+      const t = this.koTime[this.lastKo];
       if (t < 0.12) {
         g.fillStyle = `rgba(255, 255, 255, ${0.8 * (1 - t / 0.12)})`;
         g.fillRect(0, 0, W, H);
       }
-      if (t > 0.15) {
+      const alpha = this.koTextAlpha();
+      if (alpha > 0) {
         const k = Math.min(1, (t - 0.15) / 0.15);
         const size = Math.round(150 * (1.8 - 0.8 * k));
         g.save();
-        g.globalAlpha = k;
+        g.globalAlpha = alpha;
         g.font = `900 ${size}px Arial Black, Arial, sans-serif`;
         g.textAlign = "center";
         g.textBaseline = "middle";
@@ -468,6 +599,27 @@ export class BattleScreen {
         g.restore();
       }
     }
+  }
+
+  /** 1P が狙っている相手の頭の上に、赤い印（▼）を出す */
+  private drawTargetMark(): void {
+    const i = this.targetMark;
+    if (i < 0 || i >= this.n || this.koTime[i] >= 0 || this.result >= 0) return;
+    const g = this.g;
+    const s = this.spots[i];
+    const y = s.feet - this.heightOf(i) - 10 + Math.sin(this.time * 6) * 5;
+    g.save();
+    g.fillStyle = "#ff3040";
+    g.strokeStyle = "#ffffff";
+    g.lineWidth = 3;
+    g.beginPath();
+    g.moveTo(s.x - 16, y - 22);
+    g.lineTo(s.x + 16, y - 22);
+    g.lineTo(s.x, y);
+    g.closePath();
+    g.fill();
+    g.stroke();
+    g.restore();
   }
 
   /** 浮かぶ文字を 1 つ描く */
@@ -548,52 +700,64 @@ export class BattleScreen {
     g.restore();
   }
 
-  private drawChar(i: 0 | 1): void {
+  private drawChar(i: number): void {
     const g = this.g;
     const c = this.chars[i];
-    const dir = i === 0 ? 1 : -1; // 相手のいる向き
-    let x = CHAR_X[i];
-    let y = FEET_Y;
+    const spot = this.spots[i];
+    const team = teamOf(i);
+    const dir = team === 0 ? 1 : -1; // 相手のいる向き
+    const k = spot.scale / BASE_SCALE; // シングルスの大きさに対する比（動きの幅もこれに合わせる）
+    let x = spot.x;
+    let y = spot.feet;
     let pose: Pose = "idle";
     // 攻撃中なら相手の方へ飛び出す
     const a = this.attacks[0];
     let spin = 0; // 吹き飛ぶときの回転
-    if (this.koSide === i) {
+    const ko = this.koTime[i];
+    if (ko >= 0) {
       // 吹き飛んで回転しながら落ち、床に横たわる。
       // 横に倒すと体の中心が床から浮くので、ドット絵の下になる側の端が床に着く高さまで下げる
-      const k = Math.min(1, this.koTime / 0.55);
-      const lie = landOffset(c.id, c.variant);
-      x -= dir * 170 * k;
-      y += lie * k - 160 * Math.sin(Math.PI * k);
+      const t = Math.min(1, ko / 0.55);
+      const lie = landOffset(c.id, c.variant, spot.scale);
+      x -= dir * 170 * k * t;
+      y += lie * t - 160 * k * Math.sin(Math.PI * t);
       // 1 回転と 1/4 回って、横向きで止まる
-      spin = -dir * k * Math.PI * 2.5;
+      spin = -dir * t * Math.PI * 2.5;
       pose = "hurt";
-      if (k >= 1) {
+      if (t >= 1) {
         pose = "lose";
         // 床に着いたときに小さく跳ねる
-        const b = (this.koTime - 0.55) / 0.3;
-        if (b < 1) y -= 22 * Math.sin(Math.PI * b);
+        const b = (ko - 0.55) / 0.3;
+        if (b < 1) y -= 22 * k * Math.sin(Math.PI * b);
       }
-    } else if (a && a.attacker === i && a.duration > 0) {
-      const k = Math.min(1, a.time / a.duration);
-      const s = Math.sin(Math.PI * k);
+    } else if (a && a.plan && a.attacker === i && a.duration > 0) {
+      // 狙った相手の手前まで、相手の方（ダブルスでは斜めにも）へ飛び出す
+      const ts = this.spots[a.plan.target];
+      const dx = ts.x - spot.x;
+      const stop = STOP_DIST * ((spot.scale + ts.scale) / 2 / BASE_SCALE);
+      const reach = Math.abs(dx) > stop ? (Math.abs(dx) - stop) / Math.abs(dx) : 0;
+      const lx = dx * reach;
+      const ly = (ts.feet - spot.feet) * reach;
+      const p = Math.min(1, a.time / a.duration);
+      const s = Math.sin(Math.PI * p);
+      y += ly * s;
       if (a.finisher && a.hit) {
         // とどめ：アッパーで突き上げながら跳び上がり、元の位置へ戻る
-        x += dir * LUNGE * s;
-        y -= 110 * s;
+        x += lx * s;
+        y -= 110 * k * s;
         pose = "upper";
       } else if (a.motion === "punch") {
-        x += dir * LUNGE * 0.95 * s;
-        y -= 12 * s;
+        x += lx * 0.95 * s;
+        y -= 12 * k * s;
         pose = "punch";
       } else if (a.motion === "kick") {
         // 跳び蹴り
-        x += dir * LUNGE * 0.85 * s;
-        y -= 80 * s;
+        x += lx * 0.85 * s;
+        y -= 80 * k * s;
         pose = "kick";
       } else {
-        x += dir * LUNGE * s;
-        y -= 40 * s;
+        x += lx * s;
+        y -= 40 * k * s;
         pose = "attack";
       }
     } else if (this.skillTime[i] > 0) {
@@ -602,29 +766,29 @@ export class BattleScreen {
       x += Math.sin(this.time * 70) * 3;
     } else if (this.hurt[i] > 0) {
       pose = "hurt";
-      x += Math.sin(this.hurt[i] * 80) * 10 - dir * 20 * (this.hurt[i] / 0.35);
+      x += Math.sin(this.hurt[i] * 80) * 10 - dir * 20 * k * (this.hurt[i] / 0.35);
     } else if (this.dodge[i] > 0) {
       // 後ろへ跳んでかわす
-      const k = 1 - this.dodge[i] / 0.45;
-      x -= dir * 90 * Math.sin(Math.PI * k);
-      y -= 70 * Math.sin(Math.PI * k);
+      const t = 1 - this.dodge[i] / 0.45;
+      x -= dir * 90 * k * Math.sin(Math.PI * t);
+      y -= 70 * k * Math.sin(Math.PI * t);
     } else {
       // ふだんは小さく上下に揺れる
       y += Math.round(Math.sin(this.time * 3 + i * 1.7) * 3);
     }
     // 勝負がついても、攻撃の途中は動きを続ける。喜ぶ・うなだれるのは「YOU WIN」などが出てから
     const attacking = a && a.attacker === i;
-    if (this.result >= 0 && this.koSide !== i && !attacking) {
+    if (this.result >= 0 && ko < 0 && !attacking) {
       if (this.result === 2 || !this.celebrate) pose = "idle";
-      else pose = this.result === i ? "win" : "lose";
-      if (pose === "win") y -= Math.abs(Math.sin(this.time * 6)) * 30;
+      else pose = this.result === team ? "win" : "lose";
+      if (pose === "win") y -= Math.abs(Math.sin(this.time * 6 + i)) * 30 * k;
     }
-    const w = SPRITE_W * SPRITE_SCALE;
-    const h = SPRITE_H * SPRITE_SCALE;
+    const w = SPRITE_W * spot.scale;
+    const h = SPRITE_H * spot.scale;
     // 影
     g.fillStyle = "rgba(0, 0, 0, 0.35)";
     g.beginPath();
-    g.ellipse(x, FEET_Y + 4, w * 0.35, 14, 0, 0, Math.PI * 2);
+    g.ellipse(x, spot.feet + 4, w * 0.35, 14 * k, 0, 0, Math.PI * 2);
     g.fill();
     if (pose === "skill") {
       // 力をためているときのオーラ
@@ -641,14 +805,14 @@ export class BattleScreen {
     g.save();
     g.imageSmoothingEnabled = false;
     g.translate(Math.round(x), Math.round(y - h));
-    // CPU は左を向くよう、左右を反転する（キャラの中心を軸に反転するので、位置は変わらない）
+    // 右のチームは左を向くよう、左右を反転する（キャラの中心を軸に反転するので、位置は変わらない）
     if (spin !== 0) {
       // 体の中心を軸に回す
       g.translate(0, h / 2);
       g.rotate(spin);
       g.translate(0, -h / 2);
     }
-    if (i === 1) g.scale(-1, 1);
+    if (team === 1) g.scale(-1, 1);
     g.drawImage(getSprite(c.id, pose, c.variant), -w / 2, 0, w, h);
     g.restore();
     // ダメージを受けたときは赤く、回復などのときは白く光らせる
@@ -668,12 +832,13 @@ export class BattleScreen {
   /** 攻撃が当たった瞬間の光（とげとげの星形） */
   private drawImpacts(): void {
     const g = this.g;
+    const k = this.doubles ? 0.8 : 1;
     for (const im of this.impacts) {
       const life = im.big ? 0.5 : 0.25;
-      const k = im.time / life;
-      const r = (im.big ? 150 : 70) * (0.5 + k);
+      const t = im.time / life;
+      const r = (im.big ? 150 : 70) * k * (0.5 + t);
       g.save();
-      g.globalAlpha = 1 - k;
+      g.globalAlpha = 1 - t;
       g.translate(im.x, im.y);
       g.rotate(im.time * 3);
       g.beginPath();
@@ -714,20 +879,28 @@ export class BattleScreen {
     }
   }
 
-  private drawHpBar(i: 0 | 1): void {
+  private drawHpBar(i: number): void {
     const g = this.g;
     const c = this.chars[i];
-    const barW = 380;
-    const barH = 30;
-    const x0 = i === 0 ? 30 : W - 30 - barW;
-    const y0 = 70;
-    // 名前（左は 1P、右は CPU）
+    const team = teamOf(i);
+    // シングルスは 1 本ずつ大きく。ダブルスは、チームごとに 2 本を上下に並べる（上が 1 人目、下が 2 人目）
+    const row = i >> 1;
+    const barW = this.doubles ? 310 : 380;
+    const barH = this.doubles ? 20 : 30;
+    const nameY = this.doubles ? 24 + row * 62 : 40;
+    const y0 = this.doubles ? 40 + row * 62 : 70;
+    const x0 = team === 0 ? (this.doubles ? 20 : 30) : W - (this.doubles ? 20 : 30) - barW;
+    const down = this.koTime[i] >= 0;
+    g.save();
+    if (down) g.globalAlpha = 0.5;
+    // 名前（左は 1P とバディ、右は CPU）
     g.textBaseline = "middle";
-    g.font = "bold 30px sans-serif";
-    g.textAlign = i === 0 ? "left" : "right";
-    g.fillStyle = i === 0 ? "#ffd75a" : "#7fdcff";
-    const label = `${i === 0 ? "1P" : "CPU"}  ${c.name}`;
-    g.fillText(label, i === 0 ? x0 : x0 + barW, 40);
+    g.font = `bold ${this.doubles ? 22 : 30}px sans-serif`;
+    g.textAlign = team === 0 ? "left" : "right";
+    g.fillStyle = team === 0 ? "#ffd75a" : "#7fdcff";
+    const who = i === 0 ? "1P" : team === 0 ? "バディ" : "CPU";
+    const label = `${who}  ${c.name}${down ? "  DOWN" : ""}`;
+    g.fillText(label, team === 0 ? x0 : x0 + barW, nameY);
     // 枠
     g.fillStyle = "#200818";
     g.fillRect(x0 - 4, y0 - 4, barW + 8, barH + 8);
@@ -736,10 +909,10 @@ export class BattleScreen {
     const max = this.maxHp[i];
     const lagW = (barW * Math.max(0, this.hpLag[i])) / max;
     const hpW = (barW * Math.max(0, this.hp[i])) / max;
-    // 左の 1P は右へ、右の CPU は左へ減っていく（どちらも画面の外側に寄せる）
+    // 左のチームは右へ、右のチームは左へ減っていく（どちらも画面の外側に寄せる）
     const fill = (w: number, color: string | CanvasGradient) => {
       g.fillStyle = color;
-      if (i === 0) g.fillRect(x0, y0, w, barH);
+      if (team === 0) g.fillRect(x0, y0, w, barH);
       else g.fillRect(x0 + barW - w, y0, w, barH);
     };
     fill(lagW, "#ffffff");
@@ -750,15 +923,16 @@ export class BattleScreen {
     grad.addColorStop(1, color[1]);
     fill(hpW, grad);
     // 数字
-    g.font = "bold 24px sans-serif";
-    g.textAlign = i === 0 ? "right" : "left";
+    g.font = `bold ${this.doubles ? 17 : 24}px sans-serif`;
+    g.textAlign = team === 0 ? "right" : "left";
     g.fillStyle = "#ffffff";
     g.strokeStyle = "#000000";
     g.lineWidth = 4;
     const t = `${Math.max(0, Math.round(this.hpTarget[i]))} / ${max}`;
-    const tx = i === 0 ? x0 + barW - 8 : x0 + 8;
+    const tx = team === 0 ? x0 + barW - 8 : x0 + 8;
     g.strokeText(t, tx, y0 + barH / 2 + 1);
     g.fillText(t, tx, y0 + barH / 2 + 1);
+    g.restore();
   }
 
   private drawCutIn(c: CutIn): void {

@@ -3107,14 +3107,21 @@ function showTitle(): void {
     `</section>` +
     `<section class="mode battle">` +
     `<h2>バトルモード</h2>` +
-    `<p class="desc">CPU と交互にコインを落として、キャラクター同士で戦おう</p>` +
-    `<div class="buttons"><button id="battleGame">バトル開始</button></div>` +
+    `<p class="desc">素早さで決まる順番にコインを落として、CPU のキャラクターと戦おう</p>` +
+    `<div class="buttons">` +
+    `<button id="battleGame">シングルス<small>1 対 1</small></button>` +
+    `<button id="battleDoubles">ダブルス<small>2 対 2</small></button>` +
+    `</div>` +
     `</section>` +
     `</div>`;
   document.body.appendChild(title);
   // バトルモードは台の作りが違うので、URL に ?battle を付けて読み込み直す（entry.ts で振り分ける）
   title.querySelector("#battleGame")!.addEventListener("click", () => {
     location.href = `${location.pathname}?battle`;
+  });
+  // ダブルス（1P とバディの 2 人組で、CPU の 2 人組と戦う）
+  title.querySelector("#battleDoubles")!.addEventListener("click", () => {
+    location.href = `${location.pathname}?battle&mode=doubles`;
   });
   const start = (load: boolean) => {
     unlockAudio();

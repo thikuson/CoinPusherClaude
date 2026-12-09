@@ -3050,3 +3050,192 @@ body.battleMode #dialog button {
     font-size: 14px;
   }
 }
+
+/* ---------------------------------------------------------------
+   バトルモードのダブルス（2 対 2）
+   --------------------------------------------------------------- */
+/* 枠が 2 段になるので、キャラの絵と文字を少し小さくして、上の段が台を隠しすぎないようにする */
+#bTop.doubles .bCol {
+  gap: 4px;
+}
+
+#bTop.doubles .bPanel {
+  padding: 4px 8px;
+  gap: 6px;
+}
+
+#bTop.doubles .bPanel.active {
+  padding: 2px 6px;
+}
+
+#bTop.doubles .bPanel .portrait canvas {
+  width: 36px;
+  height: 50px;
+}
+
+#bTop.doubles .bPanel .info {
+  gap: 2px;
+}
+
+#bTop.doubles .bPanel .name {
+  font-size: 15px;
+}
+
+#bTop.doubles .bPanel .hpbar {
+  height: 15px;
+}
+
+#bTop.doubles .bPanel .hpbar .num {
+  font-size: 11px;
+  line-height: 15px;
+}
+
+#bTop.doubles .bPanel .row {
+  font-size: 12px;
+}
+
+#bTop.doubles .bPanel .row b {
+  font-size: 15px;
+}
+
+/* 敵の枠：クリックで攻撃の相手に選べる */
+.bPanel.selectable {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.bPanel.selectable:hover {
+  filter: brightness(1.2);
+}
+
+/* 攻撃の相手に選んでいる敵の枠（赤い太枠と「ねらう」の札） */
+.bPanel.target {
+  border-color: #ff4050;
+  box-shadow: 0 0 14px 2px rgba(255, 60, 80, 0.8);
+  opacity: 1;
+  filter: none;
+}
+
+.bPanel .targetTag {
+  display: none;
+  position: absolute;
+  bottom: -9px;
+  left: 10px;
+  padding: 0 8px;
+  line-height: 16px;
+  border-radius: 8px;
+  background: #ff4050;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 900;
+  white-space: nowrap;
+  z-index: 1;
+}
+
+.bPanel.target .targetTag {
+  display: block;
+}
+
+/* 倒れた選手の枠：暗くして「DOWN」と重ねる */
+.bPanel.down {
+  opacity: 0.45;
+  filter: grayscale(1);
+  pointer-events: none;
+}
+
+.bPanel.down::after {
+  content: "DOWN";
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 22px;
+  font-weight: 900;
+  letter-spacing: 0.2em;
+  color: #ff6070;
+  text-shadow: 0 0 4px #000, 0 0 4px #000;
+}
+
+/* 順番の線：上に味方 2 人、下に敵 2 人。2 人目（バディ・敵の 2 人目）を線から遠い側に置く */
+#bOrder.doubles .track {
+  height: 128px;
+}
+
+#bOrder.doubles .icon {
+  width: 34px;
+  height: 30px;
+}
+
+#bOrder.doubles .icon.p0.slot1 {
+  transform: translate(-50%, calc(-200% - 4px));
+}
+
+#bOrder.doubles .icon.p1.slot1 {
+  transform: translate(-50%, calc(100% + 4px));
+}
+
+#bOrder .icon.down {
+  opacity: 0.3;
+  filter: grayscale(1);
+}
+
+/* キャラクター選択：ダブルスの段階の説明 */
+#charSelect .step {
+  margin: -6px 0 6px;
+  font-size: 16px;
+  text-align: center;
+  opacity: 0.95;
+}
+
+#charSelect .step .mine {
+  padding: 2px 10px;
+  border-radius: 8px;
+  background: rgba(255, 215, 90, 0.25);
+  color: #ffd75a;
+  font-weight: bold;
+}
+
+/* 試合前の VS の画面：ダブルスは 2 人を並べる */
+#vsIntro.doubles .vsFace {
+  display: flex;
+  gap: 4px;
+}
+
+/* メダルの効果の表示：ダブルスでは、取ったキャラの名前を小さく添える */
+#bonusToast .medal small {
+  margin-right: 8px;
+  font-size: 0.8em;
+  opacity: 0.85;
+}
+
+/* メニューのバトルモード：シングルスとダブルスのボタン */
+#title .mode.battle .buttons button {
+  min-width: 170px;
+}
+
+#title .mode.battle .buttons button small {
+  display: block;
+  font-size: 13px;
+  letter-spacing: 0.05em;
+  opacity: 0.85;
+}
+
+@media (max-width: 600px) {
+  #bOrder.doubles .track {
+    height: 108px;
+  }
+  #bOrder.doubles .icon {
+    width: 28px;
+    height: 25px;
+  }
+  #bTop.doubles .bPanel .name {
+    font-size: 12px;
+  }
+}
+
+/* ダブルスの VS の画面：組の名前（「ネコ＆イヌ」）が長いので、少し小さくして 1 行に収める */
+#vsIntro.doubles .vsName {
+  font-size: 0.75em;
+  white-space: nowrap;
+}
