@@ -1146,6 +1146,8 @@ function onBonusWon(kind: BonusKind, p: { x: number; y: number; z: number }): vo
 // ---------------------------------------------------------------
 // スキル（1 キャラに 1 つ。自分のターンの投入中に、SP を使って発動する。1 ターンに 1 回まで）
 // ---------------------------------------------------------------
+const SKILL_RUSH_TIME = 8; // タヌキのスキルで、プッシャーが速く動く秒数
+
 function canUseSkill(side: 0 | 1): boolean {
   if (phase !== "turn" || owner !== side || paused || skillUsed) return false;
   return fighters[side].sp >= fighters[side].char.skill.cost;
@@ -1182,6 +1184,12 @@ function useSkill(side: 0 | 1): void {
     case "hasteSelf":
       addAtb(side, HASTE_SELF);
       screen.popText(side, "⚡↑", "#60f0a0");
+      break;
+    case "pusherRush":
+      rushLeft = Math.max(rushLeft, SKILL_RUSH_TIME);
+      break;
+    case "upperRain6":
+      rushDrop += 6;
       break;
   }
 }
@@ -1225,6 +1233,19 @@ function finishInput(why: EndReason = "full"): void {
 /** 投入した枚数から決まるガードの割合（キャラの上限に足りない枠 1 つにつき 10%） */
 function guardFor(side: 0 | 1, n: number): number {
   return Math.max(0, fighters[side].char.maxDrops - n) * GUARD_PER_SLOT;
+}
+
+/**
+ * 投了できるか：1P の番で、手持ちのコインが 0 枚のときだけ（何もできずに待つしかないため）。
+ * 押し間違えないよう、手持ちがあるときはボタン自体を出さない
+ */
+function canResign(): boolean {
+  return owner === 0 && (phase === "turn" || phase === "settle") && !paused && fighters[0].hand - launchers[0].pending <= 0;
+}
+
+function resign(): void {
+  if (!canResign()) return;
+  endGame(1, `決まり手：投了（${fighters[0].char.name}の手持ちが 0 枚で、投了）`, 1);
 }
 
 /** ターン終了ボタン（1 枚以上投入した後だけ押せる） */
@@ -1719,6 +1740,13 @@ const topEl = document.createElement("div");
 topEl.id = "bTop";
 topEl.className = "gameUi";
 document.body.appendChild(topEl);
+// 時計の下の「投了」ボタン（中身は毎回書き換えるので、外側の枠で押されたことを受け取る）
+topEl.addEventListener("click", (ev) => {
+  if ((ev.target as HTMLElement).closest(".resign")) {
+    unlockAudio();
+    resign();
+  }
+});
 const bottomEl = document.createElement("div");
 bottomEl.id = "bBottom";
 bottomEl.className = "gameUi";
@@ -2011,7 +2039,8 @@ function updateUi(): void {
   else if (phase === "turn" && owner === 0 && empty0 && drops === 0) waitText = "手持ちなし…待機中";
   else if (phase === "settle" && owner === 0) waitText = empty0 ? "手持ち 0 枚…待機中" : "落ちきるまで待機中…";
   else if (phase === "result") waitText = "待機中…";
-  const state = `${parts.join("/")}|${turnNumber()}|${owner}|${phase}|${drops}|${maxDrops}|${waitText}`;
+  const resignable = canResign();
+  const state = `${parts.join("/")}|${turnNumber()}|${owner}|${phase}|${drops}|${maxDrops}|${waitText}|${resignable}`;
   if (state !== topState) {
     topState = state;
     for (const side of [0, 1] as const) {
@@ -2039,6 +2068,8 @@ function updateUi(): void {
     // 時計の下：このターンにあと何枚投入できるか（コインの印で、残りを明るく、使った分を暗く）と、待ちの文字
     const left = topEl.querySelector<HTMLElement>(".dropsLeft")!;
     let html = waitText ? `<div class="wait">${waitText}</div>` : "";
+    // 手持ちが 0 枚で待つしかないときは、待ちの文字の横に「投了」ボタンを出す
+    if (resignable) html += `<button class="resign" title="この試合を負けにして終える">投了</button>`;
     if (phase === "turn" && owner !== -1) {
       const rest = Math.max(0, maxDrops - drops);
       const pips = Array.from({ length: maxDrops }, (_, i) => `<i class="${i < rest ? "on" : ""}"></i>`).join("");
@@ -2124,7 +2155,7 @@ pauseBtn.addEventListener("click", () => {
 });
 
 // ---------------------------------------------------------------
-// トーナメント：6 キャラとその色違い（シャドウ）の中から 8 名。3 回勝ち抜けば優勝。
+// トーナメント：8 キャラが出る（1P 以外の 7 名は、まれに色違いのシャドウと入れ替わる）。3 回勝ち抜けば優勝。
 // 左から 2 名ずつ A・B・C・D ブロック。並び（1P の位置も）は、最初の試合開始のときの抽選で決まる。
 // 試合は表の左から順に行う（1P の試合より左の試合は、1P の試合の前に結果を見せる）
 // ---------------------------------------------------------------
@@ -2140,6 +2171,8 @@ interface Tournament {
   shown: Set<string>; // トーナメント表で、結果の演出を済ませた試合（「回戦:何試合目」）
 }
 let tour: Tournament;
+// シャドウの出る確率（元のキャラが出る確率 0.85 の、およそ 1/5 以下）
+const SHADOW_RATE = 0.15;
 
 function shuffle<T>(a: T[]): T[] {
   for (let i = a.length - 1; i > 0; i--) {
@@ -2151,9 +2184,10 @@ function shuffle<T>(a: T[]): T[] {
 
 function createTournament(playerId: CharId): void {
   // 並びはここでくじで決めておき、抽選の演出で見せる
-  // 1P のキャラと、残りのキャラ・シャドウの中からくじで選んだ 7 名の、合わせて 8 名が出る
-  const others = shuffle([...CHAR_IDS.filter((id) => id !== playerId).map((id) => CHARS[id]), ...CHAR_IDS.map((id) => variantOf(id))]);
-  const entrants = shuffle([CHARS[playerId], ...others.slice(0, 7)]);
+  // 1P のキャラと残りの 7 キャラの、合わせて 8 名が出る。
+  // 1P 以外は、1 名ずつ SHADOW_RATE の確率でシャドウ（色違い）と入れ替わる
+  const others = CHAR_IDS.filter((id) => id !== playerId).map((id) => (Math.random() < SHADOW_RATE ? variantOf(id) : CHARS[id]));
+  const entrants = shuffle([CHARS[playerId], ...others]);
   const player = entrants.indexOf(CHARS[playerId]);
   tour = { entrants, player, drawn: false, round: 0, winners: [], out: false, lostRound: 0, shown: new Set() };
 }
@@ -3095,7 +3129,7 @@ if (import.meta.env.DEV) {
     get tour() {
       return tour;
     },
-    state: () => ({ phase, half, turn: turnNumber(), owner, drops, maxDrops, combo, turnLeft, phaseTime, quietTime, coins: coins.length, payoutLeft, pendingHits, turnCoins: turnCoins.length }),
+    state: () => ({ phase, half, turn: turnNumber(), owner, drops, maxDrops, combo, turnLeft, phaseTime, quietTime, coins: coins.length, payoutLeft, pendingHits, turnCoins: turnCoins.length, rushLeft, rushDrop }),
     /** 指定した秒数だけ、ゲームの進行（物理・CPU・ターン）を一気に進める */
     run: (sec: number) => {
       for (let t = 0; t < sec; t += STEP) {

@@ -73,6 +73,11 @@ canvas {
 }
 
 
+/* 読み込みが終わるまでは、フリーモードの表示（手持ちなど）を隠す */
+body:has(#loading) #hud {
+  display: none;
+}
+
 #loading {
   position: fixed;
   inset: 0;
@@ -1856,7 +1861,7 @@ body.battleMode #dialog button {
   gap: 18px;
   flex-wrap: wrap;
   justify-content: center;
-  max-width: 740px; /* 3 体ずつ 2 段に並べる */
+  max-width: 940px; /* 4 体ずつ 2 段に並べる */
   margin: 0 auto;
 }
 
@@ -2620,6 +2625,24 @@ body.battleMode #dialog button {
   50% {
     opacity: 0.5;
   }
+}
+
+/* 手持ちが 0 枚のときだけ出る「投了」ボタン */
+#bTop .dropsLeft .resign {
+  pointer-events: auto;
+  padding: 2px 12px;
+  border-radius: 8px;
+  border: 2px solid #ff9090;
+  background: linear-gradient(#c03040, #801828);
+  color: #fff;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: bold;
+  cursor: pointer;
+}
+
+#bTop .dropsLeft .resign:hover {
+  background: linear-gradient(#e04050, #a02030);
 }
 
 #bTop .dropsLeft .pips {

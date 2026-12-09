@@ -1,11 +1,11 @@
 // バトルモードのキャラクター：能力・スキルの設定と、2 頭身のドット絵（立ち絵）
 //
-// キャラごとにスキルは 1 つだけ。トーナメントには、6 キャラとその色違い（シャドウ）の中から 8 名が出る。
+// キャラごとにスキルは 1 つだけ。トーナメントには 8 キャラが出る（まれに、色違いのシャドウと入れ替わる）。
 // ドット絵は画像ファイルを使わず、小さな画素の板（32 × 44 ドット）に円や四角を塗って作る。
 // 塗り終わったら、形の外側に 1 ドットの縁取りを付けて、ドット絵らしく見せる。
 // 表示するときは、ぼかさずに拡大して使う
 
-export type CharId = "dog" | "cat" | "penguin" | "panda" | "rabbit" | "koala";
+export type CharId = "dog" | "cat" | "tanuki" | "fox" | "panda" | "rabbit" | "koala" | "penguin";
 
 /** スキルの効果の種類（battle.ts で効果を起こす） */
 export type SkillEffect =
@@ -14,7 +14,9 @@ export type SkillEffect =
   | "freeCoins4" // このターン、スクリーンからコインが 4 枚落ちてくる（手持ちは減らない）
   | "freeCoins3" // このターン、スクリーンからコインが 3 枚落ちてくる（手持ちは減らない）
   | "slowFoe" // 相手の素早さのゲージを大きく下げる（相手の番が遅れる）
-  | "hasteSelf"; // 自分の素早さのゲージを大きく進める（次も自分の番になりやすい）
+  | "hasteSelf" // 自分の素早さのゲージを大きく進める（次も自分の番になりやすい）
+  | "pusherRush" // しばらくのあいだ、プッシャーが速く動く（押し出しが増える）
+  | "upperRain6"; // 上の段（プッシャーの上）に、コインが 6 枚降ってくる（手持ちは減らない）
 
 /** スキル（1 キャラに 1 つ。自分のターンに SP を使って発動する） */
 export interface SkillDef {
@@ -69,6 +71,36 @@ export const CHARS: Record<CharId, CharDef> = {
     maxDrops: 6,
     spd: 1.15,
     skill: { name: "キャットブースト", cost: 12, effect: "hasteSelf", desc: "自分の素早さのゲージを大きく進め、続けて番が回ってきやすくなる" },
+    variant: false,
+  },
+  tanuki: {
+    id: "tanuki",
+    name: "タヌキ",
+    feature: "HP が一番多く、しぶとい。スキルで台を揺らし、プッシャーを速く動かす",
+    maxHp: 900,
+    atk: 1.0,
+    def: 1.05,
+    eva: 0.04,
+    spRate: 1.1,
+    bonusRate: 1.2,
+    maxDrops: 6,
+    spd: 0.8,
+    skill: { name: "タヌキドラム", cost: 9, effect: "pusherRush", desc: "腹つづみで台を揺らし、約 8 秒プッシャーが速く動く" },
+    variant: false,
+  },
+  fox: {
+    id: "fox",
+    name: "キツネ",
+    feature: "HP は少ないが、攻撃力が高い。スキルで上の段にコインを降らせる",
+    maxHp: 660,
+    atk: 1.2,
+    def: 0.9,
+    eva: 0.08,
+    spRate: 1.0,
+    bonusRate: 1.0,
+    maxDrops: 6,
+    spd: 1.1,
+    skill: { name: "フォックスレイン", cost: 9, effect: "upperRain6", desc: "上の段にコインが 6 枚降ってくる（手持ちは減らない）" },
     variant: false,
   },
   panda: {
@@ -133,7 +165,7 @@ export const CHARS: Record<CharId, CharDef> = {
   },
 };
 
-export const CHAR_IDS: CharId[] = ["dog", "cat", "penguin", "panda", "rabbit", "koala"];
+export const CHAR_IDS: CharId[] = ["dog", "cat", "tanuki", "fox", "panda", "rabbit", "koala", "penguin"];
 
 /** 色違いのキャラ（シャドウ。能力は元のキャラと同じ） */
 export function variantOf(id: CharId): CharDef {
@@ -530,6 +562,99 @@ function drawCat(pose: Pose): Pixels {
   return p;
 }
 
+/** タヌキ：茶色の体、目のまわりの黒い模様、丸い耳、クリーム色の口もととお腹、太いしましっぽ */
+function drawTanuki(pose: Pose): Pixels {
+  const p = new Pixels(SPRITE_W, SPRITE_H);
+  const fur = "#a87850";
+  const dark = "#4a3a30";
+  const cream = "#f4e4c8";
+  const dy = pose === "lose" ? 3 : 0;
+  drawFeet(p, pose, dark);
+  // 太いしっぽ（左の後ろ）。先が黒い
+  p.ellipse(4, 34, 3, 4.5, fur);
+  p.ellipse(3.5, 30.5, 2.4, 1.8, dark);
+  // ぽっこりしたお腹
+  p.ellipse(16, 33.5, 10, 8.5, fur);
+  p.ellipse(16, 35, 6.5, 5.5, cream);
+  drawArms(p, 31, pose, dark, 3, 4);
+  // 丸い耳と頭
+  p.ellipse(7.5, 9 + dy, 3.6, 3.6, dark);
+  p.ellipse(24.5, 9 + dy, 3.6, 3.6, dark);
+  p.ellipse(16, 18 + dy, 12, 10, fur);
+  p.ellipse(16, 22.5 + dy, 7, 4.5, cream); // 口もと
+  p.outline();
+  // 目のまわりの黒い模様（たれ目のように、外側を下げる）
+  p.ellipse(10.5, 17.5 + dy, 3.4, 2.8, dark);
+  p.ellipse(21.5, 17.5 + dy, 3.4, 2.8, dark);
+  p.rect(7, 19 + dy, 2, 1, dark);
+  p.rect(23, 19 + dy, 2, 1, dark);
+  drawEyes(p, 11, 17 + dy, 10, pose, "#ffffff", "#ffffff");
+  if (pose === "idle" || fierce(pose)) {
+    p.set(11, 17 + dy, OUTLINE);
+    p.set(21, 17 + dy, OUTLINE);
+  }
+  // 鼻と口
+  p.ellipse(16, 21 + dy, 1.8, 1.3, "#2a2026");
+  p.set(15, 23 + dy, OUTLINE);
+  p.set(17, 23 + dy, OUTLINE);
+  p.set(16, 22 + dy, OUTLINE);
+  if (fierce(pose) || pose === "win") p.rect(15, 24 + dy, 3, 1, "#d04050");
+  // お腹の模様（腹つづみの跡）
+  p.set(16, 34, "#e0c8a0");
+  return p;
+}
+
+/** キツネ：だいだい色の体、大きな三角の耳、白い口もととお腹、先の白いふさふさのしっぽ */
+function drawFox(pose: Pose): Pixels {
+  const p = new Pixels(SPRITE_W, SPRITE_H);
+  const fur = "#f08a30";
+  const dark = "#5a3018";
+  const white = "#fff6ec";
+  const dy = pose === "lose" ? 3 : 0;
+  drawFeet(p, pose, dark, 3.6, 2.2);
+  // ふさふさのしっぽ（左の後ろで上を向く）。先は白い
+  p.ellipse(4.5, 31, 3.2, 6, fur);
+  p.ellipse(4, 26, 2.2, 2.2, white);
+  p.ellipse(16, 34, 8.5, 7.5, fur);
+  p.ellipse(16, 35.5, 4.8, 4.5, white);
+  drawArms(p, 32, pose, fur, 2.8, 3.8);
+  // 大きな三角の耳。負けたときは伏せる
+  for (const sx of [-1, 1]) {
+    for (let k = 0; k < 9; k++) {
+      const w = (pose === "lose" ? 4.2 : 4) - k * 0.45;
+      const cx = 16 + sx * (pose === "lose" ? 10 + k * 0.8 : 7.5 + k * 0.25);
+      const cy = (pose === "lose" ? 12 : 11) + dy - k;
+      if (w > 0) p.rect(cx - w, cy, w * 2, 1, fur);
+    }
+  }
+  p.ellipse(16, 19 + dy, 11.5, 9, fur);
+  // 口もとと、ほおの下の白い毛
+  p.ellipse(16, 24 + dy, 5.5, 3, white);
+  p.ellipse(8.5, 23.5 + dy, 3, 2.2, white);
+  p.ellipse(23.5, 23.5 + dy, 3, 2.2, white);
+  p.outline();
+  // 耳の内側と、耳の先の黒
+  if (pose !== "lose") {
+    p.rect(8, 6 + dy, 2, 3, dark);
+    p.rect(22, 6 + dy, 2, 3, dark);
+    p.set(8, 4 + dy, dark);
+    p.set(23, 4 + dy, dark);
+  }
+  drawEyes(p, 11, 18 + dy, 10, pose, OUTLINE);
+  // 目じりを少しつり上げる
+  if (pose !== "hurt" && pose !== "lose" && pose !== "win") {
+    p.set(9, 17 + dy, OUTLINE);
+    p.set(22, 17 + dy, OUTLINE);
+  }
+  // 鼻と口
+  p.rect(15, 22 + dy, 2, 1, "#2a2026");
+  p.set(14, 24 + dy, OUTLINE);
+  p.set(17, 24 + dy, OUTLINE);
+  p.rect(15, 23 + dy, 2, 1, OUTLINE);
+  if (fierce(pose) || pose === "win") p.rect(15, 25 + dy, 2, 1, "#d04050");
+  return p;
+}
+
 /** 色を [h, s, l]（0〜1）に直す */
 function toHsl(hex: string): [number, number, number] {
   const n = parseInt(hex.slice(1), 16);
@@ -565,6 +690,8 @@ const cache = new Map<string, HTMLCanvasElement>();
 const ARM_COLORS: Record<CharId, string> = {
   dog: "#d89a5a",
   cat: "#f2a040",
+  tanuki: "#4a3a30",
+  fox: "#f08a30",
   penguin: "#28304a",
   panda: "#2a2630",
   rabbit: "#f6f2fa",
@@ -585,7 +712,7 @@ export function getSprite(id: CharId, pose: Pose, variant = false): HTMLCanvasEl
   const key = `${id}:${pose}:${variant}`;
   let c = cache.get(key);
   if (!c) {
-    const draw = { dog: drawDog, cat: drawCat, penguin: drawPenguin, panda: drawPanda, rabbit: drawRabbit, koala: drawKoala }[id];
+    const draw = { dog: drawDog, cat: drawCat, tanuki: drawTanuki, fox: drawFox, penguin: drawPenguin, panda: drawPanda, rabbit: drawRabbit, koala: drawKoala }[id];
     const p = draw(pose);
     if (pose === "upper") overlayUpperArm(p, ARM_COLORS[id]);
     if (variant) for (let i = 0; i < p.data.length; i++) if (p.data[i]) p.data[i] = variantColor(p.data[i]!);
