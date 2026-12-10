@@ -1,6 +1,13 @@
 # main ブランチに push されたら、ゲームをビルドして GitHub Pages に公開する。
 # Actions タブから手動で実行することもできる。
 # リポジトリの Settings → Pages の Source を「GitHub Actions」にしておく必要がある。
+#
+# ビルド（build）と公開（deploy）は、別々のジョブに分けている。
+# 同じジョブの中でアップロードの直後に公開すると、アップロードした成果物がまだ見つからず、
+# 「No artifacts named "github-pages"」で公開に失敗することがあるため
+# （actions/deploy-pages の issue #451・#458）。
+#
+# 料金がかからないよう、実行環境は標準の ubuntu-latest のままにする（大きな実行環境は有料）。
 name: GitHub Pages に公開
 
 on:
@@ -20,10 +27,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  deploy:
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+  build:
     runs-on: ubuntu-latest
     steps:
       - name: ソースを取り出す
@@ -43,6 +47,14 @@ jobs:
         uses: actions/upload-pages-artifact@v5
         with:
           path: "./dist"
+
+  deploy:
+    needs: build
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
       - name: GitHub Pages に公開する
         id: deployment
         uses: actions/deploy-pages@v5
