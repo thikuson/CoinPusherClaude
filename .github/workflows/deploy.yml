@@ -1,0 +1,48 @@
+# main ブランチに push されたら、ゲームをビルドして GitHub Pages に公開する。
+# Actions タブから手動で実行することもできる。
+# リポジトリの Settings → Pages の Source を「GitHub Actions」にしておく必要がある。
+name: GitHub Pages に公開
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+# Pages に公開するために必要な権限だけを与える
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# 公開は同時に 1 つだけ行う（続けて push したときは、古い方を取りやめる）
+concurrency:
+  group: "pages"
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: ソースを取り出す
+        uses: actions/checkout@v7
+      - name: Node.js を用意する
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: "npm"
+      - name: ライブラリをインストールする
+        run: npm ci
+      - name: ビルドする
+        run: npm run build
+      - name: Pages の設定を読み込む
+        uses: actions/configure-pages@v6
+      - name: ビルド結果（dist）をアップロードする
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: "./dist"
+      - name: GitHub Pages に公開する
+        id: deployment
+        uses: actions/deploy-pages@v5
