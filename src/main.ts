@@ -43,6 +43,9 @@ const PUSHER_HALF_H = (PUSHER_TOP - PUSHER_BOTTOM) / 2;
 const PUSHER_HALF_D = 4; // プッシャーの奥行きの半分
 const PUSHER_FRONT_MIN = -2.4; // プッシャー前面の位置（いちばん奥）
 const PUSHER_FRONT_MAX = -0.4; // プッシャー前面の位置（いちばん手前）
+// クリア後のエンドレスで、台がいちばん厳しくなったときのプッシャー前面のいちばん手前の位置
+// （押し出す距離が 2.0 から 1.4 に縮み、押し出せるコインが減る）
+const PUSHER_FRONT_MAX_HARD = -1.0;
 const PUSHER_PERIOD_START = 3.2; // プッシャーが 1 往復する秒数（ステージ 1）
 const PUSHER_PERIOD_END = 2.6; // プッシャーが 1 往復する秒数（最終ステージ。少しずつ速くなる）
 const WALL_Z = -6; // 奥の壁の前面（プッシャー上のコインをせき止める）
@@ -90,11 +93,14 @@ const SWEEP_END_Z = PUSHER_FRONT_MAX + 0.3; // バーが止まる位置（プッ
 
 // JP（ジャックポット）
 const JP_BASE = 150; // JP の最初の枚数（JP が出たらこの枚数に戻る。ステージが上がると増える）
-const JP_BASE_PER_STAGE = 25; // ステージが 1 つ上がるごとに増える JP の最初の枚数（最初の枚数に対する増え方の割合は以前と同じ）
+const JP_BASE_PER_STAGE = 30; // ステージが 1 つ上がるごとに増える JP の最初の枚数（LEVEL 10 で 420 枚。払い出しと同じく最初の 2.8 倍）
 
-// ステージ：ゴールドラッシュ（一掃）の回数で上がり、台が少しずつ変化する
-// 台が変わるのは偶数のレベル（2・4・6…）になったときだけ。この段数で最終ステージ（LEVEL 24）になる
-const STAGE_MAX = 12;
+// ステージ：ゴールドラッシュ（一掃）でレベルが上がるたびに、台が少しずつ変化する。
+// LEVEL 10 でクリア。そこで台は最終ステージ（金色）になる
+const CLEAR_LEVEL = 10;
+const STAGE_MAX = CLEAR_LEVEL - 1; // 最終ステージの段数（LEVEL 1 = 0 … LEVEL 10 = 9）
+// クリア後（エンドレス）は、レベルが上がるたびに台が厳しくなる。この段数（LEVEL 20）でいちばん厳しくなる
+const HARD_MAX = 10;
 
 // フィーバー：777 がそろったときと JP が出たときに始まる特別な時間
 const FEVER_TIME = 30; // 1 回のフィーバーの秒数（続けて起きたら延長する）
@@ -107,13 +113,19 @@ const CROWN_R = 0.48; // 王冠の半径（円柱として扱う）
 const CROWN_HALF_H = 0.32; // 王冠の高さの半分
 const JP_PER_COIN = 1 / 3; // コインを 1 枚投入するごとに JP に積み立てる枚数
 
+// いまのプッシャー前面のいちばん手前の位置。エンドレスで台が厳しくなると奥へ下がる
+// （急に変えるとプッシャーが飛んでコインがはじかれるので、目標の位置へ少しずつ近づける）
+let pusherFrontMax = PUSHER_FRONT_MAX;
+let pusherFrontMaxTarget = PUSHER_FRONT_MAX;
+const PUSHER_REACH_SPEED = 0.1; // 押し出す位置を動かす速さ（1 秒あたり）
+
 /**
  * プッシャー前面の z 座標
  * @param phase 往復の進み具合（0〜1 で 1 往復）。ステージで速さが変わっても動きが飛ばないよう、時刻ではなく進み具合で表す
  */
 function pusherFrontZ(phase: number): number {
-  const mid = (PUSHER_FRONT_MIN + PUSHER_FRONT_MAX) / 2;
-  const amp = (PUSHER_FRONT_MAX - PUSHER_FRONT_MIN) / 2;
+  const mid = (PUSHER_FRONT_MIN + pusherFrontMax) / 2;
+  const amp = (pusherFrontMax - PUSHER_FRONT_MIN) / 2;
   return mid - amp * Math.cos(2 * Math.PI * phase);
 }
 
@@ -1086,14 +1098,15 @@ const SPECIAL_KIND: BonusKind = {
 const ALL_KINDS = [...BONUS_KINDS, SPECIAL_KIND];
 
 /**
- * 格上げした払い出し枚数（ボーナス物とスロットで共通）。
- * ゴールドラッシュ 1 回ごとに、その時点の枚数から 20% 増える（端数は切り上げ）。
- * 小数の誤差で 60 が 61 にならないよう、整数のまま 6/5 倍して切り上げる
+ * 格上げした払い出し枚数（ボーナス物・スロット・JP 抽選の A〜D で共通）。
+ * レベルが 1 上がるごとに、最初の枚数の 20% 分ずつ増える（端数は切り上げ。LEVEL 10 で最初の 2.8 倍）。
+ * 以前はその時点の枚数から 20% ずつ増やしていたが、増え方が速すぎて手持ちが減らなくなり、緊張感がなくなったため、
+ * 足し算の増え方にした。クリア後（エンドレス）は増やさず、LEVEL 10 の枚数のままにする。
+ * 小数の誤差で切り上げがずれないよう、整数のまま計算する
  */
 function boosted(base: number): number {
-  let v = base;
-  for (let i = 0; i < sweepCount; i++) v = Math.ceil((v * 6) / 5);
-  return v;
+  const n = Math.min(sweepCount, STAGE_MAX);
+  return Math.ceil((base * (5 + n)) / 5);
 }
 
 /** ボーナス物のいまの払い出し枚数 */
@@ -1554,6 +1567,7 @@ class Launcher {
     }
     this.pending--;
     credit--;
+    insertedTotal++;
     jpPool += JP_PER_COIN; // 投入したコインの一部を JP に積み立てる
 
     const speed = CHUTE_START_SPEED + Math.random() * 0.3;
@@ -2209,14 +2223,25 @@ function stepSweep(): void {
       return;
     }
     const added = addBonusItem();
-    const stageBefore = appliedStage;
+    const hardBefore = appliedHard;
     applyStage();
+    const level = levelOf(sweepCount);
     // レベルが上がったこと・ボーナス物が増えたこと・台が変わったことをまとめて知らせる
-    const sub =
-      `払い出し 20% アップ${added ? `・${added}が増えた` : ""}` +
-      `${appliedStage !== stageBefore ? "・台が変化" : ""}`;
-    slot.announce(`LEVEL ${levelOf(sweepCount)}`, sub, 3.5);
-    playFanfare();
+    const items = added ? `・${added}が増えた` : "";
+    if (level === CLEAR_LEVEL && !cleared) {
+      // クリア：お知らせの後、少し待ってからクリアの画面を出す
+      slot.announce(`LEVEL ${level}　CLEAR!`, `台が金色になった${items}`, 3.5);
+      cleared = true;
+      clearDelay = CLEAR_DIALOG_DELAY;
+      playJackpot();
+    } else {
+      const sub =
+        level <= CLEAR_LEVEL
+          ? `払い出しアップ・台が変化${items}`
+          : `${appliedHard !== hardBefore ? "台が厳しくなった" : "払い出しはそのまま"}${items}`;
+      slot.announce(`LEVEL ${level}`, sub, 3.5);
+      playFanfare();
+    }
     updateSweepButton();
   }
 }
@@ -2510,12 +2535,17 @@ function updateManualButton(): void {
 }
 
 // ---------------------------------------------------------------
-// ステージ：偶数のレベルになるたびに上がる（LEVEL 24 で最終ステージ）。
+// ステージ：レベルが上がるたびに 1 つ上がる（LEVEL 10 で最終ステージ。そこでクリア）。
 // 1 段ごとに、少しずつ次のように変わる
 //   ・プッシャーが速くなる（1 往復 3.2 秒 → 2.6 秒）
 //   ・チェッカーが広がる（幅 1.8 → 2.8）
-//   ・JP の最初の枚数が増える（150 枚 → 450 枚）
+//   ・JP の最初の枚数が増える（150 枚 → 420 枚）
 //   ・台の枠と背景の色が変わる（赤 → 紫 → 青 → 緑 → 金）
+// クリア後（エンドレス）は、レベルが上がるたびに台が厳しくなる（LEVEL 20 でいちばん厳しくなる）
+//   ・チェッカーが狭くなる（幅 2.8 → 1.8）
+//   ・プッシャーの押し出す距離が短くなる（2.0 → 1.4）
+//   ・台の枠と背景の色が、金から暗い赤へ変わる
+//   ・払い出しと JP の最初の枚数は、LEVEL 10 のまま増えない（ゴールドラッシュの必要枚数は増え続ける）
 // ---------------------------------------------------------------
 const BG_COLOR = scene.background as THREE.Color;
 
@@ -2529,13 +2559,19 @@ function levelOf(count: number): number {
 }
 
 /**
- * いまのステージ（台の変化の段階）。レベルが偶数になるたびに 1 つ上がる
- * （LEVEL 1 = 0、LEVEL 2・3 = 1、LEVEL 4・5 = 2 …）。STAGE_MAX で止まる
+ * いまのステージ（台の変化の段階）。レベルが上がるたびに 1 つ上がる
+ * （LEVEL 1 = 0、LEVEL 2 = 1 … LEVEL 10 = 9）。STAGE_MAX で止まる
  */
 function stageLevel(): number {
-  return Math.min(Math.floor(levelOf(sweepCount) / 2), STAGE_MAX);
+  return Math.min(sweepCount, STAGE_MAX);
+}
+
+/** クリア後に台が厳しくなった段階（LEVEL 10 まで = 0、LEVEL 11 = 1 … LEVEL 20 = 10）。HARD_MAX で止まる */
+function hardLevel(): number {
+  return THREE.MathUtils.clamp(sweepCount - STAGE_MAX, 0, HARD_MAX);
 }
 let appliedStage = 0; // 最後に台へ反映したステージ（変わったかどうかの判断に使う）
+let appliedHard = 0; // 最後に台へ反映した、クリア後の厳しさの段階
 
 /** JP が出た後に戻る枚数（ステージで増える） */
 function jpBase(): number {
@@ -2545,14 +2581,20 @@ function jpBase(): number {
 /** いまのステージに合わせて台を変える */
 function applyStage(): void {
   appliedStage = stageLevel();
+  appliedHard = hardLevel();
   const t = appliedStage / STAGE_MAX;
+  const h = appliedHard / HARD_MAX;
   pusherPeriod = THREE.MathUtils.lerp(PUSHER_PERIOD_START, PUSHER_PERIOD_END, t);
-  setCheckerWidth(THREE.MathUtils.lerp(CHECKER_HALF_W_START, CHECKER_HALF_W_END, t));
-  // 色相を赤（0.96）から、紫・青・緑を通って金（0.13 + 1）へ少しずつ回す
-  const hue = (0.96 - t * 0.83 + 1) % 1;
+  // チェッカーはクリアまでは広がり、クリア後は狭くなっていく
+  const checkerW = THREE.MathUtils.lerp(CHECKER_HALF_W_START, CHECKER_HALF_W_END, t);
+  setCheckerWidth(THREE.MathUtils.lerp(checkerW, CHECKER_HALF_W_START, h));
+  pusherFrontMaxTarget = THREE.MathUtils.lerp(PUSHER_FRONT_MAX, PUSHER_FRONT_MAX_HARD, h);
+  // 色相を赤（0.96）から、紫・青・緑を通って金（0.13 + 1）へ少しずつ回す。
+  // クリア後は、金（0.13）からだいだいを通って暗い赤（-0.02）へ戻していく
+  const hue = (0.96 - t * 0.83 - h * 0.15 + 2) % 1;
   // HSL は画面に見える色（sRGB）として指定する
-  frameMat.color.setHSL(hue, 0.5, 0.24 + t * 0.06, THREE.SRGBColorSpace);
-  BG_COLOR.setHSL(hue, 0.25, 0.1 + t * 0.02, THREE.SRGBColorSpace);
+  frameMat.color.setHSL(hue, 0.5 + h * 0.2, 0.24 + t * 0.06 - h * 0.1, THREE.SRGBColorSpace);
+  BG_COLOR.setHSL(hue, 0.25 + h * 0.15, 0.1 + t * 0.02 - h * 0.05, THREE.SRGBColorSpace);
   if (jpPool < jpBase()) jpPool = jpBase();
 }
 
@@ -2670,7 +2712,9 @@ function updateInfo(): void {
         : `<tr class="locked"><td colspan="3"><div class="lockedRow"><span>？？？</span><span>初回 ×2</span></div></td></tr>`,
     ),
   );
-  const stage = `LEVEL ${levelOf(sweepCount)}`;
+  // クリアまでは「LEVEL 3 / 10」のように残りを、クリアしたら「CLEAR」、その先は「エンドレス」と出す
+  const level = levelOf(sweepCount);
+  const stage = `LEVEL ${level}${level < CLEAR_LEVEL ? ` / ${CLEAR_LEVEL}` : level === CLEAR_LEVEL ? "　CLEAR" : "（エンドレス）"}`;
   const cols = `<colgroup><col class="name"><col class="num"><col class="unit"></colgroup>`;
   const html = `<div class="stage">${stage}</div><table>${cols}${rows.join("")}</table>`;
   if (html === infoState) return;
@@ -2709,6 +2753,9 @@ interface SaveData {
   bonusGot?: string[]; // 受け皿に落ちたことのあるボーナス物（古い保存データにはない。そのときはすべて落ちたことにする）
   jpSeen?: string[]; // 玉が入ったことのある JP 抽選のランク（古い保存データにはない。そのときはすべて入ったことにする）
   grandDone?: boolean; // 全段一掃のイベントを済ませたか（古い保存データにはない）
+  cleared?: boolean; // LEVEL 10 のクリアを済ませたか（古い保存データにはない）
+  playTime?: number; // 遊んだ時間（秒。古い保存データにはない）
+  inserted?: number; // 投入した枚数の合計（古い保存データにはない）
   coins: number[][]; // [x, y, z, qx, qy, qz, qw]
   items: { kind: number; pos: Vec3Arr | null; rot: QuatArr | null }[];
 }
@@ -2728,6 +2775,7 @@ function readSave(): SaveData | null {
 
 /** いまの状態を保存できるか（抽選やゴールドラッシュの途中は、結果が失われるので保存しない） */
 function saveBlockedReason(): string | null {
+  if (clearDelay >= 0) return "クリア演出中"; // ここで保存すると、読み込んだときにクリアの画面が出なくなるため
   if (jp.active) return "JP 抽選中";
   if (grandActive) return `${GRAND_NAME}中`;
   if (sweep) return `${SWEEP_NAME}中`;
@@ -2761,6 +2809,9 @@ function saveGame(): boolean {
     bonusGot: [...bonusGot],
     jpSeen: [...jpSeen],
     grandDone,
+    cleared,
+    playTime,
+    inserted: insertedTotal,
     coins: coins.map((c) => {
       const t = c.translation();
       const q = c.rotation();
@@ -2839,8 +2890,17 @@ function loadGame(data: SaveData): void {
   for (const r of data.jpSeen ?? [...JP_RANKS, "JP"]) jpSeen.add(r);
   // すでにすべて解放済みの古い保存データでは、全段一掃は済んだものとする（読み込んだだけで起きないように）
   grandDone = data.grandDone ?? allRevealed();
+  // クリアの記録がない古い保存データでは、すでに LEVEL 10 以上ならクリア済みとする
+  // （読み込んだだけでクリアの画面が出ないように）
+  cleared = data.cleared ?? levelOf(data.sweepCount) >= CLEAR_LEVEL;
+  // 遊んだ時間と投入した枚数は、記録のない古い保存データでは 0 から数え直す（自己ベストには数えない）
+  playTime = data.playTime ?? 0;
+  insertedTotal = data.inserted ?? 0;
+  statsComplete = data.playTime !== undefined;
   nextWaveAt = waveTargetAfter(won);
   pusherPhase = data.pusherPhase;
+  applyStage();
+  pusherFrontMax = pusherFrontMaxTarget; // 読み込んだときは、押し出す位置をすぐに合わせる
   pusherBody.setTranslation({ x: 0, y: PUSHER_CENTER_Y, z: pusherFrontZ(pusherPhase) - PUSHER_HALF_D }, true);
   applyStage();
 }
@@ -3079,6 +3139,88 @@ function showGameOver(): void {
   dialogEl.querySelector("#toTitle")!.addEventListener("click", () => location.reload());
 }
 
+// ---------------------------------------------------------------
+// クリア：LEVEL 10 になったらクリア。成績（遊んだ時間・投入した枚数・獲得枚数）を出し、
+// エンドレスで続けるか、タイトルへ戻るかを選ぶ。いちばん短い時間でクリアした記録を残す。
+// デモモードでは画面を出さず、そのまま続ける（デバッグモードでは自己ベストを記録しない）
+// ---------------------------------------------------------------
+const RECORD_KEY = "coinPusherClaude.record.v1";
+const CLEAR_DIALOG_DELAY = 3; // クリアのお知らせから、クリアの画面を出すまでの秒数
+let cleared = false; // LEVEL 10 のクリアを済ませたか
+let clearDelay = -1; // クリアの画面を出すまでの残り秒数（-1 なら待っていない）
+let playTime = 0; // 遊んだ時間（秒。一時停止中・コンティニューの確認中などは数えない）
+let insertedTotal = 0; // 投入した枚数の合計
+// 遊んだ時間を最初から数えているか（記録のない古い保存データから続けたときは false。自己ベストには数えない）
+let statsComplete = true;
+
+interface RecordData {
+  bestClearTime?: number; // いちばん短いクリアの時間（秒）
+}
+
+function readRecord(): RecordData {
+  try {
+    return JSON.parse(localStorage.getItem(RECORD_KEY) ?? "{}") as RecordData;
+  } catch {
+    return {};
+  }
+}
+
+/** 秒を「1 時間 02 分 03 秒」の形にする */
+function formatTime(sec: number): string {
+  const t = Math.floor(sec);
+  const h = Math.floor(t / 3600);
+  const m = Math.floor((t % 3600) / 60);
+  const ss = t % 60;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return h > 0 ? `${h} 時間 ${pad(m)} 分 ${pad(ss)} 秒` : `${m} 分 ${pad(ss)} 秒`;
+}
+
+/** クリアの画面を出すまでの時間を数える（毎フレーム。止まっている間は数えない） */
+function updateClear(dt: number): void {
+  if (clearDelay < 0) return;
+  clearDelay -= dt;
+  if (clearDelay < 0) showClear();
+}
+
+/** クリアの画面を出す */
+function showClear(): void {
+  if (DEMO_MODE) return; // デモモードは画面を出さずに、そのまま続ける
+  // 自己ベスト（いちばん短いクリアの時間）を調べて、更新していれば記録する
+  const record = readRecord();
+  let bestText = "";
+  if (!statsComplete) {
+    bestText = "（保存データの記録がない分の時間は含まないため、自己ベストには数えません）";
+  } else if (DEBUG_MODE) {
+    bestText = "（デバッグモードでは自己ベストを記録しません）";
+  } else if (record.bestClearTime === undefined || playTime < record.bestClearTime) {
+    bestText = `<span style="color:#ffd75a;font-weight:bold">自己ベスト更新！</span>`;
+    try {
+      localStorage.setItem(RECORD_KEY, JSON.stringify({ ...record, bestClearTime: playTime }));
+    } catch {
+      // 記録できなくても、ゲームはそのまま続ける
+    }
+  } else {
+    bestText = `自己ベスト ${formatTime(record.bestClearTime)}`;
+  }
+  halted = true;
+  dialogEl.innerHTML =
+    `<div class="label">CLEAR!</div>` +
+    `<div class="text">LEVEL ${CLEAR_LEVEL} 達成！<br>` +
+    `遊んだ時間 ${formatTime(playTime)}・投入 ${insertedTotal.toLocaleString()} 枚・獲得 ${won.toLocaleString()} 枚<br>` +
+    `${bestText}<br>` +
+    `<small>エンドレスで続けると、レベルが上がるたびに台が厳しくなります（払い出しは増えません）。<br>` +
+    `タイトルへ戻ると、保存していない分は失われます。</small></div>` +
+    `<div class="buttons"><button id="clearContinue">エンドレスで続ける</button><button id="clearToTitle">タイトルへ戻る</button></div>`;
+  dialogEl.classList.add("on");
+  dialogEl.querySelector("#clearContinue")!.addEventListener("click", () => {
+    unlockAudio();
+    dialogEl.classList.remove("on");
+    halted = false;
+    slot.notice("エンドレス スタート！", 3);
+  });
+  dialogEl.querySelector("#clearToTitle")!.addEventListener("click", () => location.reload());
+}
+
 /** タイトル画面を出す（止まったゲーム画面の上に重ねる） */
 function showTitle(): void {
   document.body.classList.add("titleMode");
@@ -3145,6 +3287,9 @@ let ccdTick = 0; // CCD の切り替えを確かめるタイミングを数え�
 
 function stepPhysics(): void {
   pusherPhase = (pusherPhase + STEP / pusherPeriod) % 1;
+  // プッシャーの押し出す位置を、目標の位置へ少しずつ近づける
+  const reachStep = PUSHER_REACH_SPEED * STEP;
+  pusherFrontMax += THREE.MathUtils.clamp(pusherFrontMaxTarget - pusherFrontMax, -reachStep, reachStep);
   if (feverLeft > 0) feverLeft = Math.max(0, feverLeft - STEP);
   stepCovers();
   pusherBody.setNextKinematicTranslation({
@@ -3269,6 +3414,12 @@ if (import.meta.env.DEV) {
       checkerPoints,
       sweepCount,
       stage: stageLevel(),
+      hard: hardLevel(),
+      cleared,
+      playTime,
+      inserted: insertedTotal,
+      pusherFrontMax,
+      checkerHalfW,
       checkerLocked,
       checkerGate,
       feverLeft,
@@ -3361,6 +3512,8 @@ function frame(now: number): void {
   // タイトル画面と一時停止の間は、物理を止めて描画だけ行う
   if (gameStarted && !paused) updateDemoRestart(dt);
   if (gameStarted && !paused && !halted) {
+    playTime += dt;
+    updateClear(dt);
     updateZeroCredit(dt);
     applyKeyTurn(dt);
     updateDemo(dt);
