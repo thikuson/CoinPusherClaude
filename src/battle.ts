@@ -42,6 +42,13 @@ import { CHARS, CHAR_IDS, type CharDef, type CharId, getSprite, makePortrait, va
 const urlParams = new URLSearchParams(location.search);
 /** ダブルス（2 対 2）で遊ぶか。false ならシングルス（1 対 1） */
 const DOUBLES = urlParams.get("mode") === "doubles";
+/**
+ * 調整用の自動対戦（?battle&sim=回数）。CPU 同士の総当たりを、1 組につき「回数 × 左右入れ替えの 2 試合」行い、勝率などを集計する。
+ * 演出（描画・光・音）を省き、物理と進行だけを早回しで進める。&shard=k/m を付けると、m 個に分けた k 番目（0 から）だけを行う
+ * （ブラウザのタブを複数開いて、手分けして回すため）
+ */
+const SIM_ROUNDS = DOUBLES ? 0 : Math.max(0, Math.floor(Number(urlParams.get("sim") ?? 0) || 0));
+const SIM = SIM_ROUNDS > 0;
 
 /** チーム（0：1P の側、1：敵の側） */
 type TeamNo = 0 | 1;
@@ -109,8 +116,13 @@ const QUIET_TIME_EMPTY = PUSHER_PERIOD * 4; // 手持ちが 0 枚のときに、
 const SETTLE_MAX_EMPTY = 30; // 手持ちが 0 枚のときの、待つ時間の上限
 const SETTLE_SPEED = 0.35; // これより遅ければ、コインが止まったとみなす速さ
 const BASE_DAMAGE = 3; // コイン 1 枚が受け皿に落ちたときのダメージのもと
-const RETURN_RATE = 0.3; // 受け皿に落ちたコインのうち、手持ちに戻る割合（残りは攻撃に使われる）
+// 受け皿に落ちたコインのうち、手持ちに戻る割合（残りは攻撃に使われる）。
+// 0.3 では勝負の 6 割が手持ち切れで決まり、番が多く回る（＝多く投入する）素早いキャラほど不利だったため、0.45 に上げた
+const RETURN_RATE = 0.45;
 const GUARD_PER_SLOT = 0.1; // 投入しなかった枠 1 つあたりの、相手の次のターンに受けるダメージの減り方
+// ガードを数える基準の枚数（全キャラ共通）。キャラの上限を基準にすると、上限の多いキャラが
+// 同じ枚数を入れてもガードが多く付き、上限が多いことに欠点がなくなるため、共通の 6 枚にする
+const GUARD_BASE_DROPS = 6;
 const COMBO_WINDOW = 1.5; // 前のコインが落ちてから、この秒数の間に次が落ちればコンボが続く
 const COMBO_BONUS_EVERY = 5; // このコンボごとに、スクリーンからコインのごほうびが降ってくる
 const COMBO_BONUS_COINS = 2; // コンボのごほうびのコインの枚数
@@ -127,7 +139,7 @@ const GOLD_TURNS = [10, 20];
 const GOLD_TURN_COINS = 8; // ゴールドラッシュターンに降ってくる枚数
 const BIG_HIT_FROM = 8; // 1 ターンにこの枚数が落ちたら「○ HIT!」の演出をする
 const BIG_HIT_EVERY = 4; // そのあとは、この枚数ごとに演出する
-const SP_PER_COIN = 0.5; // 受け皿にコインが 1 枚落ちるごとにたまる SP（ウサギは 1.4 倍）
+const SP_PER_COIN = 0.5; // 受け皿にコインが 1 枚落ちるごとにたまる SP
 const SP_MAX = 20; // SP の上限
 const START_SP = 2; // 最初の SP
 
@@ -495,7 +507,7 @@ interface BonusKind {
   name: string;
   icon: string; // メダルの表に描く文字
   color: string;
-  amount: number; // 効果の量（コアラは 1.5 倍）
+  amount: number; // 効果の量（キャラの bonusRate 倍。いまは全キャラ 1.0）
   weight: number; // 出やすさ
 }
 const BONUS_KINDS: BonusKind[] = [
@@ -859,7 +871,7 @@ interface Fighter {
   hp: number;
   hand: number;
   sp: number;
-  returnAcc: number; // 手持ちに戻るコインの端数（0.5 枚ずつたまり、1 枚になったら戻す）
+  returnAcc: number; // 手持ちに戻るコインの端数（RETURN_RATE ずつたまり、1 枚になったら戻す）
   guard: number; // 相手の次のターンに受けるダメージの減る割合（0〜0.5）
   sideLost: number; // サイドに落としたコインの枚数（相手の次のターンの始めに、スクリーンから相手の台へ降る）
   atb: number; // 順番のゲージ（素早さの速さで 0 から 1 へ進み、1 に届いた方の番になる）
@@ -1118,6 +1130,12 @@ function spillFrom(side: number, n: number): void {
   screen.spill(side, n);
 }
 
+/** 光を飛ばし、届いたら onArrive を呼ぶ（自動対戦では光を飛ばさず、すぐに呼ぶ） */
+function spawnTrail(from: ScreenPoint, to: () => ScreenPoint, color: string, duration: number, size: number, onArrive: () => void): void {
+  if (SIM) onArrive();
+  else gainTrails.spawn(from, to, color, duration, size, onArrive);
+}
+
 /** 落ちたコインから光を飛ばし、スクリーンのキャラに届いたら攻撃させる（毎フレーム） */
 function launchFallTrails(): void {
   for (const p of fallQueue) {
@@ -1171,7 +1189,7 @@ function launchFallTrails(): void {
     };
     pendingHits++;
     if (gainTrails.count >= MAX_TRAILS) hit();
-    else gainTrails.spawn(toScreen(p.x, p.y, p.z), () => charScreenPos(att), teamOf(att) === 0 ? "#ffd040" : "#40c8ff", 0.6, 6, hit);
+    else spawnTrail(toScreen(p.x, p.y, p.z), () => charScreenPos(att), teamOf(att) === 0 ? "#ffd040" : "#40c8ff", 0.6, 6, hit);
   }
   fallQueue.length = 0;
 }
@@ -1193,7 +1211,7 @@ function onBonusWon(kind: BonusKind, p: { x: number; y: number; z: number }): vo
       // 敵への効果は、狙っている相手 1 人だけに効く
       const foe = pickTarget(side);
       pendingHits++;
-      gainTrails.spawn(toScreen(p.x, p.y, p.z), () => charScreenPos(side), "#ff6020", 0.6, 10, () => {
+      spawnTrail(toScreen(p.x, p.y, p.z), () => charScreenPos(side), "#ff6020", 0.6, 10, () => {
         pendingHits--;
         screen.attack(side, 0, () => {
           // 光が届くまでに相手が倒れていたら、もう 1 人を狙う
@@ -1331,9 +1349,9 @@ function requestDrop(side: number): void {
  */
 function finishInput(why: EndReason = "full"): void {
   if (phase !== "turn") return;
-  // 投入しなかった枠（キャラの上限に足りない分）が、相手の次のターンのガードになる
+  // 投入しなかった枠（基準の 6 枚に足りない分）が、相手の次のターンのガードになる
   const side = owner;
-  const guard = guardFor(side, drops);
+  const guard = guardFor(drops);
   fighters[side].guard = guard;
   // 上限まで使わずに終えたときは、なぜ終わったのかを画面の真ん中に出す
   if (why !== "full" && drops < maxDrops) showEndNotice(side, why, guard);
@@ -1346,9 +1364,9 @@ function finishInput(why: EndReason = "full"): void {
   quietTime = 0;
 }
 
-/** 投入した枚数から決まるガードの割合（キャラの上限に足りない枠 1 つにつき 10%） */
-function guardFor(side: number, n: number): number {
-  return Math.max(0, fighters[side].char.maxDrops - n) * GUARD_PER_SLOT;
+/** 投入した枚数から決まるガードの割合（基準の 6 枚に足りない枠 1 つにつき 10%。キャラの上限には関係しない） */
+function guardFor(n: number): number {
+  return Math.max(0, GUARD_BASE_DROPS - n) * GUARD_PER_SLOT;
 }
 
 /**
@@ -1559,7 +1577,8 @@ function startTurn(): void {
     screen.showCutIn(owner, "ゴールドラッシュ！", `🪙×${GOLD_TURN_COINS}`);
     playJackpot();
   }
-  if (owner !== 0) cpuBegin();
+  // 1P の番も、自動対戦では CPU が動かす
+  if (owner !== 0 || SIM) cpuBegin();
 }
 
 /** 手番を終える（コインが落ちきったとき） */
@@ -1753,7 +1772,8 @@ function cpuUseSkill(): boolean {
 
 function updateCpu(dt: number): void {
   // 1P 以外（敵と、ダブルスのバディ）の番は、CPU が動かす
-  if (phase !== "turn" || owner <= 0) return;
+  // （自動対戦では、1P の番も CPU が動かす）
+  if (phase !== "turn" || owner < 0 || (owner === 0 && !SIM)) return;
   // ダブルスで 1 人目が倒れた演出の間は、手を止めて待つ
   if (koHold > 0) return;
   cpuTimer -= dt;
@@ -2018,6 +2038,7 @@ function hideTurnResult(): void {
 
 /** 手持ちが増えたときに、キャラの枠の枚数を弾ませる */
 function popPanel(side: number, cls: "gain"): void {
+  if (SIM) return; // 自動対戦では、画面の演出を省く
   const el = topEl.querySelector<HTMLElement>(`.bPanel.f${side}`);
   if (!el) return;
   el.classList.remove(cls);
@@ -2271,7 +2292,7 @@ function updateUi(): void {
   // 倍率とガードは記号つきで出す
   const inTurn = phase === "turn" || phase === "settle";
   const mul = inTurn && owner === 0 ? `×${dropMultiplier(Math.max(1, drops)).toFixed(2)}` : "";
-  const guardNow = phase === "turn" && owner === 0 && drops >= 1 ? guardFor(0, drops) : 0;
+  const guardNow = phase === "turn" && owner === 0 && drops >= 1 ? guardFor(drops) : 0;
   const guardText = guardNow > 0 ? `🛡${Math.round(guardNow * 100)}%` : "";
   const skillState = canUseSkill(0) ? "on" : skillUsed && owner === 0 ? "used" : "off";
   const bState = `${mul}|${guardText}|${canEndTurn()}|${skillState}|${mine}|${owner}|${phase}`;
@@ -3030,6 +3051,10 @@ function endGame(winner: 0 | 1 | 2, reason: string, delay = 2.2): void {
   if (phase === "over") return;
   phase = "over";
   phaseTime = 0;
+  if (SIM) {
+    simRecord(winner, reason);
+    return;
+  }
   screen.result = winner;
   screen.message = "";
   screen.owner = -1;
@@ -3102,9 +3127,11 @@ function resetTable(): void {
 
 let matchCount = 0;
 
-/** 試合を始める（相手は CPU の組） */
-function startMatch(cpu: Entry): void {
-  const me = tour.entrants[tour.player];
+/**
+ * 試合を始める（相手は CPU の組）
+ * @param me 1P の側の組（自動対戦のときだけ指定する。省略するとトーナメントの 1P の組）
+ */
+function startMatch(cpu: Entry, me: Entry = tour.entrants[tour.player]): void {
   if (matchCount > 0) resetTable();
   matchCount++;
   // 選手の番号は、0：1P、1：敵の 1 人目、2：バディ、3：敵の 2 人目（偶数が味方、奇数が敵）
@@ -3197,11 +3224,11 @@ function showCharSelect(mine: CharId | null = null): void {
       `<div class="cname">${c.name}</div>` +
       // 1 ターンに投入できる枚数は、ほかの能力と同じ並びに、コインの印と数字で示す
       `<div class="stat dropsRow" title="1 ターンに投入できる枚数"><span><i class="pip"></i></span><b>${c.maxDrops}</b></div>` +
-      `<div title="HP">${stat("♥", c.maxHp, 900)}</div>` +
-      `<div title="攻撃">${stat("⚔", c.atk, 1.3)}</div>` +
-      `<div title="防御">${stat("🛡", c.def, 1.2)}</div>` +
-      `<div title="回避">${stat("💨", c.eva, 0.13)}</div>` +
-      `<div title="素早さ">${stat("⚡", c.spd, 1.3)}</div>` +
+      `<div title="HP">${stat("♥", c.maxHp, 1050)}</div>` +
+      `<div title="攻撃">${stat("⚔", c.atk, 1.4)}</div>` +
+      `<div title="防御">${stat("🛡", c.def, 1.3)}</div>` +
+      `<div title="回避">${stat("💨", c.eva, 0.18)}</div>` +
+      `<div title="素早さ">${stat("⚡", c.spd, 1.35)}</div>` +
       `<div class="skillBox"><div class="sname">${c.skill.name}<span>SP ${c.skill.cost}</span></div><div class="sdesc">${c.skill.desc}</div></div>` +
       `</button>`
     );
@@ -3449,6 +3476,192 @@ if (import.meta.env.DEV) {
 }
 
 // ---------------------------------------------------------------
+// 調整用の自動対戦（?battle&sim=回数）：CPU 同士の総当たりで、キャラの強さを測る
+// ---------------------------------------------------------------
+/** 1 試合の結果 */
+interface SimResult {
+  a: CharId; // 左（1P の側）のキャラ
+  b: CharId; // 右（CPU の側）のキャラ
+  winner: "a" | "b" | "draw";
+  how: "ko" | "empty" | "judge" | "timeout"; // 決まり手（K.O.・手持ち 0 枚・30 ターンの判定・時間の打ち切り）
+  turns: number; // 終わったときのターン数
+  hp: number[]; // 終わったときの HP（[左, 右]）
+  hand: number[]; // 終わったときの手持ち
+  put: number[]; // 投入した枚数
+  won: number[]; // 受け皿に落ちた枚数
+  skill: number[]; // スキルを使った回数
+  side: number[]; // サイドに落ちた枚数
+  maxCombo: number[];
+  gameSec: number; // かかったゲーム内の秒数
+}
+
+const SIM_MAX_SEC = 3600; // 1 試合がこのゲーム内の秒数を超えたら、打ち切って引き分けにする（止まらないときの保険）
+const SIM_SLICE_MS = 60; // 1 回にまとめて進める時間（実時間）。終えたら、ブラウザに処理を返す
+const simShard = (() => {
+  const m = /^(\d+)\/(\d+)$/.exec(urlParams.get("shard") ?? "");
+  return m ? { k: Number(m[1]), m: Math.max(1, Number(m[2])) } : { k: 0, m: 1 };
+})();
+const simQueue: [CharId, CharId][] = []; // これから行う試合（[左, 右]）
+const simResults: SimResult[] = [];
+let simTotal = 0;
+let simTicks = 0; // いまの試合で進めた物理のステップ数
+let simNext = false; // 勝負がついたので、次の試合へ進む
+let simStartedAt = 0;
+let simPanel: HTMLDivElement;
+let simLastDraw = 0;
+
+/** 総当たりの組み合わせを作り、最初の試合を始める */
+function startSim(): void {
+  const all: [CharId, CharId][] = [];
+  for (let r = 0; r < SIM_ROUNDS; r++) {
+    for (let i = 0; i < CHAR_IDS.length; i++) {
+      for (let j = i + 1; j < CHAR_IDS.length; j++) {
+        // 左右（投入機・先手の決め方）の差が出ないよう、入れ替えて 2 試合ずつ行う
+        all.push([CHAR_IDS[i], CHAR_IDS[j]], [CHAR_IDS[j], CHAR_IDS[i]]);
+      }
+    }
+  }
+  all.forEach((pair, n) => {
+    if (n % simShard.m === simShard.k) simQueue.push(pair);
+  });
+  simTotal = simQueue.length;
+  // startMatch の表示（回戦の名前など）に使うので、トーナメントの形だけ作っておく
+  createTournament([CHAR_IDS[0]]);
+  simPanel = document.createElement("div");
+  simPanel.id = "simPanel";
+  simPanel.style.cssText =
+    "position:fixed;left:8px;top:8px;z-index:50;max-height:calc(100vh - 16px);overflow:auto;padding:10px 12px;" +
+    "background:rgba(10,12,24,0.88);color:#e8ecff;font:13px/1.5 monospace;border-radius:8px;white-space:pre";
+  document.body.appendChild(simPanel);
+  document.body.classList.remove("titleMode");
+  simStartedAt = performance.now();
+  (window as unknown as { simResults: SimResult[] }).simResults = simResults;
+  // 開発中にファイルを保存するとページが読み込み直されるので、保存済みの結果があれば、その続きから行う
+  // （試合の順番は毎回同じ。新しく集計し直すときは、localStorage の simResults_k_m を消してから開く）
+  try {
+    const saved = JSON.parse(localStorage.getItem(`simResults_${simShard.k}_${simShard.m}`) ?? "[]") as SimResult[];
+    const n = Math.min(saved.length, simQueue.length);
+    simResults.push(...saved.slice(0, n));
+    simQueue.splice(0, n);
+  } catch {
+    // 読めなければ、最初から行う
+  }
+  simNextMatch();
+  simSlice();
+}
+
+/** 次の試合を始める（残りがなければ終える） */
+function simNextMatch(): void {
+  const pair = simQueue.shift();
+  if (!pair) {
+    phase = "select"; // 物理を止める
+    simDraw(true);
+    console.log("[sim] 終了", JSON.stringify(simResults));
+    return;
+  }
+  for (const k of Object.keys(stats) as (keyof typeof stats)[]) stats[k].fill(0);
+  simTicks = 0;
+  startMatch([CHARS[pair[1]]], [CHARS[pair[0]]]);
+}
+
+/** 勝負がついたときに結果を記録する（endGame から呼ぶ） */
+function simRecord(winner: 0 | 1 | 2, reason: string, how?: SimResult["how"]): void {
+  const two = (arr: number[]) => [arr[0], arr[1]];
+  simResults.push({
+    a: fighters[0].char.id,
+    b: fighters[1].char.id,
+    winner: winner === 0 ? "a" : winner === 1 ? "b" : "draw",
+    how: how ?? (reason.includes("K.O.") ? "ko" : reason.includes("手持ち") ? "empty" : "judge"),
+    turns: turnNumber(),
+    hp: fighters.map((f) => f.hp),
+    hand: fighters.map((f) => f.hand),
+    put: two(stats.put),
+    won: two(stats.won),
+    skill: two(stats.skill),
+    side: two(stats.side),
+    maxCombo: two(stats.maxCombo),
+    gameSec: Math.round(simTicks * STEP),
+  });
+  try {
+    localStorage.setItem(`simResults_${simShard.k}_${simShard.m}`, JSON.stringify(simResults));
+  } catch {
+    // 保存できなくても、集計は画面と window.simResults に残る
+  }
+  simNext = true;
+}
+
+/** 物理と進行を 1 ステップ進める（演出は描かずに進める） */
+function simTick(): void {
+  updateCpu(STEP);
+  updatePhase(STEP);
+  stepPhysics();
+  launchFallTrails();
+  screen.update(STEP, false);
+  koHold = Math.max(0, koHold - STEP);
+  simTicks++;
+  if (phase !== "over" && simTicks * STEP > SIM_MAX_SEC) {
+    phase = "over";
+    simRecord(2, "", "timeout");
+  }
+}
+
+/** 実時間で SIM_SLICE_MS だけ進めてから、ブラウザに処理を返す（タブが裏にあっても止まらないよう、MessageChannel でつなぐ） */
+const simChannel = new MessageChannel();
+simChannel.port1.onmessage = () => simSlice();
+function simSlice(): void {
+  const until = performance.now() + SIM_SLICE_MS;
+  while (performance.now() < until) {
+    if (simNext) {
+      simNext = false;
+      simNextMatch();
+    }
+    if (phase === "select") break; // すべて終わった
+    simTick();
+  }
+  if (performance.now() - simLastDraw > 1000) simDraw(false);
+  if (phase !== "select") simChannel.port2.postMessage(0);
+}
+
+/** 進み具合と、キャラごとの集計を表示する（1 秒に 1 回。台の様子も描く） */
+function simDraw(done: boolean): void {
+  simLastDraw = performance.now();
+  if (!done && screen) {
+    syncMeshes();
+    renderer.render(scene, camera);
+  }
+  const rows = CHAR_IDS.map((id) => {
+    let n = 0, w = 0, d = 0, ko = 0, empty = 0, judge = 0, koLoss = 0, emptyLoss = 0, sk = 0, turns = 0;
+    for (const r of simResults) {
+      const me = r.a === id ? 0 : r.b === id ? 1 : -1;
+      if (me < 0) continue;
+      n++;
+      turns += r.turns;
+      sk += r.skill[me];
+      const win = r.winner === (me === 0 ? "a" : "b");
+      if (r.winner === "draw") d++;
+      else if (win) {
+        w++;
+        if (r.how === "ko") ko++;
+        else if (r.how === "empty") empty++;
+        else judge++;
+      } else if (r.how === "ko") koLoss++;
+      else if (r.how === "empty") emptyLoss++;
+    }
+    const pct = n ? ((w + d / 2) / n) * 100 : 0;
+    return { name: CHARS[id].name, n, w, d, pct, ko, empty, judge, koLoss, emptyLoss, sk: n ? sk / n : 0, turns: n ? turns / n : 0 };
+  }).sort((x, y) => y.pct - x.pct);
+  const pad = (v: string | number, w: number) => String(v).padStart(w);
+  const min = (performance.now() - simStartedAt) / 60000;
+  let text = `自動対戦 ${simResults.length} / ${simTotal} 試合（${min.toFixed(1)} 分）${done ? "　完了" : ""}\n`;
+  if (!done && fighters) text += `いま：${fighters[0].char.name} 対 ${fighters[1].char.name}　TURN ${turnNumber()}　HP ${fighters[0].hp} / ${fighters[1].hp}　手持ち ${fighters[0].hand} / ${fighters[1].hand}\n`;
+  text += `\nキャラ       試合 勝率   勝(KO/手/判) 負(KO/手) 引分 スキル/試合\n`;
+  for (const r of rows) {
+    text += `${r.name.padEnd(5, "　")} ${pad(r.n, 4)} ${pad(r.pct.toFixed(0), 4)}%  ${pad(r.w, 3)}(${r.ko}/${r.empty}/${r.judge})  ${pad(r.n - r.w - r.d, 3)}(${r.koLoss}/${r.emptyLoss})  ${pad(r.d, 3)}  ${r.sk.toFixed(1)}\n`;
+  }
+  simPanel.textContent = text;
+}
+
+// ---------------------------------------------------------------
 // 毎フレームの処理
 // ---------------------------------------------------------------
 const tmpMat = new THREE.Matrix4();
@@ -3479,6 +3692,21 @@ function frame(now: number): void {
   }
   if (steps === MAX_STEPS_PER_FRAME) acc = 0;
 
+  syncMeshes();
+  updateCamera(animDt);
+  if (screen) {
+    launchFallTrails();
+    screen.update(animDt);
+    updateUi();
+    updateOrderBar(dt);
+  }
+  gainTrails.update(animDt);
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
+}
+
+/** 物理の計算結果を、3D の表示（プッシャー・メダル・投入機・コイン）に写す */
+function syncMeshes(): void {
   const pp = pusherBody.translation();
   pusherMesh.position.set(pp.x, pp.y, pp.z);
   for (const b of bonusItems) b.syncMesh();
@@ -3493,17 +3721,6 @@ function frame(now: number): void {
   }
   coinMesh.count = coins.length;
   coinMesh.instanceMatrix.needsUpdate = true;
-
-  updateCamera(animDt);
-  if (screen) {
-    launchFallTrails();
-    screen.update(animDt);
-    updateUi();
-    updateOrderBar(dt);
-  }
-  gainTrails.update(animDt);
-  renderer.render(scene, camera);
-  requestAnimationFrame(frame);
 }
 
 // ?battle&char=panda のようにキャラが決まっていれば（「同じキャラでもう一度」のとき）、選択を飛ばしてトーナメント表から始める
@@ -3512,11 +3729,12 @@ const presetChar = urlParams.get("char") as CharId | null;
 const presetBuddy = urlParams.get("buddy") as CharId | null;
 const presetOk = !!presetChar && CHAR_IDS.includes(presetChar);
 const buddyOk = !!presetBuddy && CHAR_IDS.includes(presetBuddy) && presetBuddy !== presetChar;
-if (presetOk && !DOUBLES) {
+if (SIM) startSim();
+else if (presetOk && !DOUBLES) {
   createTournament([presetChar]);
   showBracket();
 } else if (presetOk && buddyOk) {
   createTournament([presetChar, presetBuddy]);
   showBracket();
 } else showCharSelect();
-requestAnimationFrame(frame);
+if (!SIM) requestAnimationFrame(frame);

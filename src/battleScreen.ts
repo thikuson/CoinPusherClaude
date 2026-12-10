@@ -374,8 +374,11 @@ export class BattleScreen {
     return this.slowLeft > 0;
   }
 
-  /** 演出を進めて描き直す（毎フレーム） */
-  update(realDt: number): void {
+  /**
+   * 演出を進めて描き直す（毎フレーム）
+   * @param draw 描くか（調整用の自動対戦では、描かずに進めるだけにして速くする）
+   */
+  update(realDt: number, draw = true): void {
     // KO の直後はスローモーションにする
     const dt = this.slowLeft > 0 ? realDt * KO_SLOW_RATE : realDt;
     this.slowLeft = Math.max(0, this.slowLeft - realDt);
@@ -467,6 +470,7 @@ export class BattleScreen {
       this.cutIn.time += dt;
       if (this.cutIn.time > 1.8) this.cutIn = null;
     }
+    if (!draw) return;
     this.draw();
     this.texture.needsUpdate = true;
   }
