@@ -9,6 +9,8 @@
 // ・ダブルス（?battle&mode=doubles）では、1P とバディ（CPU）の 2 人組で、敵の 2 人組と戦う。
 //   左の投入機を 1P とバディが、右の投入機を敵の 2 人が使い、4 人が素早さの順に番を回す。
 //   HP・手持ち・SP は 1 人ずつ別に持ち、2 人とも倒れた（または手持ちが尽きた）チームの負け
+// ・デモ（?battle&demo、ダブルスは ?battle&mode=doubles&demo）では、キャラをくじで選び、1P の番も CPU が動かして、
+//   トーナメントを自動で進める。終わったら、キャラを選び直して最初からやり直す
 import * as THREE from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import RAPIER from "@dimforge/rapier3d-simd-compat";
@@ -49,6 +51,10 @@ const DOUBLES = urlParams.get("mode") === "doubles";
  */
 const SIM_ROUNDS = DOUBLES ? 0 : Math.max(0, Math.floor(Number(urlParams.get("sim") ?? 0) || 0));
 const SIM = SIM_ROUNDS > 0;
+/** デモ（?battle&demo）。操作は受け付けず（一時停止と音の設定だけは使える）、トーナメントを自動で進める */
+const DEMO = !SIM && urlParams.has("demo");
+/** 1P の番も CPU が動かすか（自動対戦とデモ） */
+const AUTO_1P = SIM || DEMO;
 
 /** チーム（0：1P の側、1：敵の側） */
 type TeamNo = 0 | 1;
@@ -1374,6 +1380,7 @@ function guardFor(n: number): number {
  * 押し間違えないよう、手持ちがあるときはボタン自体を出さない
  */
 function canResign(): boolean {
+  if (DEMO) return false; // デモでは投了しない（CPU が最後まで戦う）
   if (paused || (phase !== "turn" && phase !== "settle")) return false;
   // ダブルスで 1P が先に倒れたときは、バディの戦いを見守るか、投了して終えるかを選べる
   if (fighters[0].down) return true;
@@ -1389,7 +1396,7 @@ function resign(): void {
 
 /** ターン終了ボタン（1 枚以上投入した後だけ押せる） */
 function canEndTurn(): boolean {
-  return phase === "turn" && owner === 0 && drops >= 1 && !paused;
+  return !DEMO && phase === "turn" && owner === 0 && drops >= 1 && !paused;
 }
 
 // ---------------------------------------------------------------
@@ -1577,8 +1584,8 @@ function startTurn(): void {
     screen.showCutIn(owner, "ゴールドラッシュ！", `🪙×${GOLD_TURN_COINS}`);
     playJackpot();
   }
-  // 1P の番も、自動対戦では CPU が動かす
-  if (owner !== 0 || SIM) cpuBegin();
+  // 1P の番も、自動対戦とデモでは CPU が動かす
+  if (owner !== 0 || AUTO_1P) cpuBegin();
 }
 
 /** 手番を終える（コインが落ちきったとき） */
@@ -1772,8 +1779,8 @@ function cpuUseSkill(): boolean {
 
 function updateCpu(dt: number): void {
   // 1P 以外（敵と、ダブルスのバディ）の番は、CPU が動かす
-  // （自動対戦では、1P の番も CPU が動かす）
-  if (phase !== "turn" || owner < 0 || (owner === 0 && !SIM)) return;
+  // （自動対戦とデモでは、1P の番も CPU が動かす）
+  if (phase !== "turn" || owner < 0 || (owner === 0 && !AUTO_1P)) return;
   // ダブルスで 1 人目が倒れた演出の間は、手を止めて待つ
   if (koHold > 0) return;
   cpuTimer -= dt;
@@ -1823,6 +1830,7 @@ function aimByPointer(ev: PointerEvent): void {
 }
 
 function inputEnabled(): boolean {
+  if (DEMO) return false; // デモでは、マウス・タッチの操作を受け付けない
   return phase !== "select" && phase !== "bracket" && phase !== "over" && !paused;
 }
 
@@ -1850,8 +1858,10 @@ window.addEventListener("keydown", (ev) => {
     if (!ev.repeat) toggleSound();
     return;
   }
-  if (paused) {
+  // デモでは、一時停止と音のキーだけを受け付ける（矢印キーなどでページが動かないようにだけしておく）
+  if (paused || DEMO) {
     if (HANDLED_KEYS.has(ev.code)) ev.preventDefault();
+    unlockAudio();
     return;
   }
   unlockAudio();
@@ -1922,6 +1932,7 @@ topEl.className = "gameUi";
 document.body.appendChild(topEl);
 // 時計の下の「投了」ボタン（中身は毎回書き換えるので、外側の枠で押されたことを受け取る）
 topEl.addEventListener("click", (ev) => {
+  if (DEMO) return; // デモでは、投了や攻撃の相手の選択を受け付けない
   const el = ev.target as HTMLElement;
   if (el.closest(".resign")) {
     unlockAudio();
@@ -2203,7 +2214,7 @@ function buildBottom(): void {
   });
   bottomEl.querySelector("#skillBtn")!.addEventListener("click", () => {
     unlockAudio();
-    useSkill(0);
+    if (!DEMO) useSkill(0); // デモでは、スキルは CPU が使う
   });
   bottomState = "";
 }
@@ -2995,7 +3006,11 @@ function showBracket(): void {
   const steps = resultSteps();
   let buttons = "";
   const me = tour.entrants[tour.player].map((c) => c.id);
-  if (tour.round >= 3 || tour.out) {
+  const finished = tour.round >= 3 || tour.out;
+  if (DEMO) {
+    // デモはボタンを置かず、残り秒数だけを出して自動で進める
+    buttons = `<div class="demoNote"></div>`;
+  } else if (finished) {
     buttons =
       `<button id="again">${DOUBLES ? "同じ 2 人でもう一度" : "同じキャラでもう一度"}</button>` +
       `<button id="reselect">キャラを選び直す</button>` +
@@ -3009,6 +3024,7 @@ function showBracket(): void {
   // 表をクリックすると、演出を最後まで飛ばす
   canvas.addEventListener("click", skipBracket);
   const begin = () => {
+    if (!bracketEl.isConnected) return;
     const opp = tour.entrants[opponentOf(tour.player, tour.round)];
     // 「この 2 人が戦う」とわかるよう、VS の画面を挟んでから試合を始める
     showVsIntro(tour.entrants[tour.player], opp, () => {
@@ -3016,8 +3032,7 @@ function showBracket(): void {
       startMatch(opp);
     });
   };
-  bracketEl.querySelector("#startMatch")?.addEventListener("click", () => {
-    unlockAudio();
+  const startClicked = () => {
     if (tour.drawn) {
       begin();
       return;
@@ -3028,16 +3043,70 @@ function showBracket(): void {
     resolveOtherMatches(0, false, true);
     playBracketSteps([{ kind: "lottery", dur: LOTTERY_LOCK + 8 * LOTTERY_STEP + 0.5 }, ...resultSteps(), { kind: "vs", dur: 1.8 }], begin);
     updateBracketHead();
+  };
+  bracketEl.querySelector("#startMatch")?.addEventListener("click", () => {
+    unlockAudio();
+    startClicked();
   });
   // やり直すときは、読み込み直して台を最初の状態に戻す
   bracketEl.querySelector("#again")?.addEventListener("click", () => (location.href = battleUrl(me)));
   bracketEl.querySelector("#reselect")?.addEventListener("click", () => (location.href = battleUrl([])));
   bracketEl.querySelector("#toMenu")?.addEventListener("click", () => (location.href = location.pathname));
-  playBracketSteps(steps, null);
+  // デモでは、結果の演出が終わってから数秒待ち、次の試合を始める（終わっていれば、最初からやり直す）
+  const demoNext = () => {
+    const note = bracketEl.querySelector(".demoNote");
+    if (finished) {
+      demoCountdown(note, DEMO_RESTART_WAIT, (s) => `${s} 秒後に最初からやり直します`, () => (location.href = battleUrl([])));
+    } else {
+      demoCountdown(note, DEMO_BRACKET_WAIT, (s) => `${s} 秒後に試合を始めます`, () => {
+        if (note) note.textContent = "";
+        startClicked();
+      });
+    }
+  };
+  playBracketSteps(steps, DEMO ? demoNext : null);
   updateBracketHead();
   cancelAnimationFrame(brView.raf);
   brView.last = performance.now();
   brView.raf = requestAnimationFrame(bracketLoop);
+}
+
+// ---------------------------------------------------------------
+// デモ（?battle&demo）：ボタンの代わりに残り秒数を出し、時間がたったら自動で進める
+// ---------------------------------------------------------------
+const DEMO_BRACKET_WAIT = 3; // トーナメント表の演出が終わってから、試合を始めるまでの秒数
+const DEMO_RESULT_WAIT = 5; // 勝ち負けの表示を出してから、トーナメント表へ進むまでの秒数
+const DEMO_RESTART_WAIT = 10; // 優勝・敗退のトーナメント表を出してから、最初からやり直すまでの秒数
+
+if (DEMO) {
+  const badge = document.createElement("div");
+  badge.id = "modeBadge";
+  badge.className = "battle";
+  badge.textContent = "デモ";
+  // 一時停止・音・メニューへのボタンの並びの右端に出す
+  controlsEl.appendChild(badge);
+}
+
+/**
+ * 残り秒数を el に出しながら数え、0 になったら done を呼ぶ（一時停止中は数えない）
+ * @param text 残り秒数から、出す文を作る
+ */
+function demoCountdown(el: Element | null, sec: number, text: (s: number) => string, done: () => void): void {
+  let left = sec;
+  const show = () => {
+    if (el) el.textContent = text(Math.ceil(left));
+  };
+  show();
+  const id = window.setInterval(() => {
+    if (paused) return;
+    left -= 0.25;
+    if (left > 0) {
+      show();
+      return;
+    }
+    window.clearInterval(id);
+    done();
+  }, 250);
 }
 
 // ---------------------------------------------------------------
@@ -3067,7 +3136,8 @@ function endGame(winner: 0 | 1 | 2, reason: string, delay = 2.2): void {
   }, delay * 500);
   window.setTimeout(() => {
     let button = "";
-    if (winner === 0) button = tour.round >= 2 ? `<button id="next">優勝の表彰へ</button>` : `<button id="next">トーナメント表へ</button>`;
+    if (DEMO) button = `<div class="demoNote"></div>`; // デモはボタンを置かず、数秒後に自動で進める
+    else if (winner === 0) button = tour.round >= 2 ? `<button id="next">優勝の表彰へ</button>` : `<button id="next">トーナメント表へ</button>`;
     else if (winner === 2) button = `<button id="retry">再試合</button>`;
     else button = `<button id="next">トーナメント表へ</button>`;
     dialogEl.innerHTML =
@@ -3077,7 +3147,7 @@ function endGame(winner: 0 | 1 | 2, reason: string, delay = 2.2): void {
     dialogEl.classList.add("on");
     screen.celebrate = true; // 結果が出てから、勝ったキャラが喜ぶ
     const opp = membersOf(1).map((i) => fighters[i].char);
-    dialogEl.querySelector("#next")?.addEventListener("click", () => {
+    const goNext = () => {
       dialogEl.classList.remove("on");
       resolveOtherMatches(tour.round, winner === 0);
       if (winner === 0) {
@@ -3091,11 +3161,18 @@ function endGame(winner: 0 | 1 | 2, reason: string, delay = 2.2): void {
         for (let r = tour.round + 1; r < 3; r++) resolveOtherMatches(r, false);
       }
       showBracket();
-    });
-    dialogEl.querySelector("#retry")?.addEventListener("click", () => {
+    };
+    const retry = () => {
       dialogEl.classList.remove("on");
       startMatch(opp);
-    });
+    };
+    dialogEl.querySelector("#next")?.addEventListener("click", goNext);
+    dialogEl.querySelector("#retry")?.addEventListener("click", retry);
+    if (DEMO) {
+      const note = dialogEl.querySelector(".demoNote");
+      const text = winner === 2 ? "再試合" : "トーナメント表へ進みます";
+      demoCountdown(note, DEMO_RESULT_WAIT, (s) => `${s} 秒後に${text}`, winner === 2 ? retry : goNext);
+    }
   }, delay * 1000);
 }
 
@@ -3198,6 +3275,7 @@ function startMatch(cpu: Entry, me: Entry = tour.entrants[tour.player]): void {
 function battleUrl(ids: CharId[]): string {
   let url = `${location.pathname}?battle`;
   if (DOUBLES) url += "&mode=doubles";
+  if (DEMO) url += "&demo";
   if (ids[0]) url += `&char=${ids[0]}`;
   if (ids[1]) url += `&buddy=${ids[1]}`;
   return url;
@@ -3730,7 +3808,11 @@ const presetBuddy = urlParams.get("buddy") as CharId | null;
 const presetOk = !!presetChar && CHAR_IDS.includes(presetChar);
 const buddyOk = !!presetBuddy && CHAR_IDS.includes(presetBuddy) && presetBuddy !== presetChar;
 if (SIM) startSim();
-else if (presetOk && !DOUBLES) {
+else if (DEMO) {
+  // デモ：1P（ダブルスはバディも）のキャラを、くじで選ぶ
+  createTournament(shuffle([...CHAR_IDS]).slice(0, DOUBLES ? 2 : 1));
+  showBracket();
+} else if (presetOk && !DOUBLES) {
   createTournament([presetChar]);
   showBracket();
 } else if (presetOk && buddyOk) {

@@ -111,6 +111,13 @@ body:has(#loading) #hud {
   background: repeating-linear-gradient(-45deg, #1f6fd0 0 10px, #134a96 10px 20px);
 }
 
+/* バトルモードのデモでは、一時停止などのボタンの並びの中に置く */
+#modeBadge.battle {
+  position: static;
+  align-self: center;
+  font-size: 13px;
+}
+
 #modeBadge small {
   font-size: 12px;
   font-weight: bold;
@@ -3238,4 +3245,12 @@ body.battleMode #dialog button {
 #vsIntro.doubles .vsName {
   font-size: 0.75em;
   white-space: nowrap;
+}
+
+/* バトルモードのデモで、ボタンの代わりに出す残り秒数 */
+.demoNote {
+  color: #d8dcf0;
+  font-size: 16px;
+  font-weight: bold;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
 }

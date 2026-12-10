@@ -2,6 +2,10 @@
 
 ブラウザーで遊ぶ 3D のコイン落としゲーム。
 
+インストール不要で、次の URL からすぐに遊べます（PC・スマホ対応）。
+
+https://thikuson.github.io/CoinPusherClaude/
+
 ## 使っている技術
 
 - TypeScript
@@ -27,6 +31,14 @@ npm run dev
 ```
 
 表示された URL（http://localhost:5173）をブラウザーで開きます。
+
+## 公開のしかた（GitHub Pages）
+
+`main` ブランチに push すると、GitHub Actions（`.github/workflows/deploy.yml`）がゲームをビルドし、GitHub Pages に公開します。
+リポジトリの Settings → Pages の「Source」を「GitHub Actions」にしておく必要があります。
+
+- 公開先の URL は `https://thikuson.github.io/CoinPusherClaude/` です。リポジトリ名のフォルダーの下で配信されるので、`vite.config.ts` で、ビルドするときだけ読み込み先の起点（`base`）を `/CoinPusherClaude/` にしています。リポジトリ名を変えたときは、ここも合わせて変えます。
+- 手元で公開用のビルドを確かめるときは、`npm run build` のあと `npm run preview` を実行し、表示された URL（http://localhost:4173/CoinPusherClaude/）を開きます。
 
 ## 遊び方
 
@@ -492,6 +504,17 @@ CPU は、SP がたまるとスキルを使います（投入枚数を増やす�
 - S：スキル
 - P：一時停止、M：音の ON/OFF
 
+### デモ
+
+URL の末尾を `?battle&demo`（ダブルスは `?battle&mode=doubles&demo`）にすると、バトルモードのデモになります。
+
+- 1P のキャラ（ダブルスでは 1P とバディ）を、くじで選んで始めます（キャラ選択の画面は出ません）。
+- 1P の番も CPU が動かします（投入枚数・投入機の向き・スキルの使い方は、上の「CPU の動き」と同じです）。ダブルスの攻撃の相手も、くじで決めます。
+- キーボードやマウスの操作は受け付けません（一時停止と音の設定、「メニューへ」のボタンだけは使えます。P キーと M キーも使えます）。投了もしません。
+- トーナメント表の演出が終わると、3 秒後に次の試合を始めます。勝ち負けの表示は 5 秒後に閉じてトーナメント表へ進みます（引き分けのときは再試合）。
+- 優勝または敗退のトーナメント表を出してから 10 秒後に、キャラを選び直して最初からやり直します。
+- ボタンの代わりに、次へ進むまでの残り秒数を出します。試合中は、一時停止などのボタンの並びの右端に、赤いしま模様で「デモ」と表示されます。
+
 ## 処理の軽さについて
 
 台の上のコインが上限の 1000 枚になっても動きが重くならないよう、物理演算を次のように軽くしています。
@@ -517,3 +540,17 @@ CPU は、SP がたまるとスキルを使います（投入枚数を増やす�
 - `src/battleChars.ts`：バトルモードのキャラの能力・スキルの設定と、ドット絵（色違いのシャドウも）
 - `src/battleScreen.ts`：バトルモードのスクリーンに映すキャラ・HP のバー・攻撃と KO（スローモーション）の演出
 - `src/style.css`：画面上の表示（手持ち枚数など）
+- `vite.config.ts`：ビルドの設定（GitHub Pages 用の読み込み先の起点）
+- `.github/workflows/deploy.yml`：GitHub Pages に公開する手順（GitHub Actions）
+- `public/THIRD_PARTY_LICENSES.txt`：使用ライブラリの著作権表示とライセンスの本文（公開するページにもそのまま含める）
+
+## ライセンス
+
+このゲームは MIT License で公開しています。本文は [LICENSE](LICENSE) を参照してください。
+
+使用しているライブラリのライセンスは次のとおりです。著作権表示とライセンスの本文は [public/THIRD_PARTY_LICENSES.txt](public/THIRD_PARTY_LICENSES.txt) にまとめています（公開したページでは `THIRD_PARTY_LICENSES.txt` として読めます）。
+
+| ライブラリ | ライセンス |
+|---|---|
+| [three.js](https://threejs.org/) | MIT License |
+| [Rapier](https://rapier.rs/)（`@dimforge/rapier3d-simd-compat`） | Apache License 2.0 |
