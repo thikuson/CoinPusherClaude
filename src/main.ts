@@ -2916,7 +2916,8 @@ document.body.appendChild(pauseOverlay);
 
 function setPaused(p: boolean): void {
   paused = p;
-  pauseBtn.textContent = paused ? "▶ 再開" : "❚❚ 一時停止";
+  // 名前の部分（.lbl）は、スマホの縦向きでは止めていないときだけ隠して、記号だけにする（style.css）
+  pauseBtn.innerHTML = paused ? `▶<span class="lbl"> 再開</span>` : `❚❚<span class="lbl"> 一時停止</span>`;
   pauseBtn.classList.toggle("active", paused);
   pauseOverlay.classList.toggle("on", paused);
   // 一時停止中は、音も画面の文字の点滅などの動きもすべて止める
@@ -2952,7 +2953,23 @@ soundGroup.innerHTML =
   `<button id="volDown" title="音量を下げる">−</button>` +
   `<span id="volLevel"></span>` +
   `<button id="volUp" title="音量を上げる">＋</button>`;
+// スマホの縦向きでは、音の設定をまとめた小さなボタン（「🔊 5」）だけを並べ、押すと音の設定の小窓を開く
+// （画面の上の「LEVEL」と同じ行に収めるため。小窓の位置と表示は style.css で決める）
+const soundMini = document.createElement("button");
+soundMini.id = "soundMini";
+soundMini.title = "音の設定";
+controlsEl.appendChild(soundMini);
 controlsEl.appendChild(soundGroup);
+soundMini.addEventListener("click", () => {
+  unlockAudio();
+  controlsEl.classList.toggle("soundOpen");
+});
+// 小窓の外を押したら閉じる
+document.addEventListener("pointerdown", (ev) => {
+  const t = ev.target as Node | null;
+  if (controlsEl.classList.contains("soundOpen") && t && !soundGroup.contains(t) && !soundMini.contains(t))
+    controlsEl.classList.remove("soundOpen");
+});
 const soundToggle = soundGroup.querySelector<HTMLButtonElement>("#soundToggle")!;
 const volDown = soundGroup.querySelector<HTMLButtonElement>("#volDown")!;
 const volUp = soundGroup.querySelector<HTMLButtonElement>("#volUp")!;
@@ -2967,6 +2984,8 @@ function applySound(): void {
   volDown.disabled = soundLevel <= 0;
   volUp.disabled = soundLevel >= 10;
   soundGroup.classList.toggle("muted", !soundOn);
+  soundMini.textContent = soundOn ? `🔊 ${soundLevel}` : "🔇";
+  soundMini.classList.toggle("off", !soundOn);
   try {
     localStorage.setItem(SOUND_KEY, JSON.stringify({ on: soundOn, level: soundLevel }));
   } catch {
@@ -3017,7 +3036,8 @@ function updateSaveButton(): void {
   const state = blocked ?? "";
   if (state === saveBtnState) return;
   saveBtnState = state;
-  saveBtn.textContent = blocked ? `保存（${blocked}は不可）` : "保存";
+  // 保存できない理由（.why）は、スマホの縦向きでは隠して、ボタンを暗くするだけにする（style.css）
+  saveBtn.innerHTML = blocked ? `保存<span class="why">（${blocked}は不可）</span>` : "保存";
   saveBtn.classList.toggle("blocked", !!blocked);
 }
 

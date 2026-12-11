@@ -434,6 +434,24 @@ body:has(#loading) #hud {
   opacity: 0.45;
 }
 
+/* 音の設定をまとめた小さなボタン（「🔊 5」）。スマホの縦向きだけに出し、押すと音の設定の小窓を開く */
+#soundMini {
+  display: none;
+  height: 32px;
+  padding: 0 6px;
+  border-radius: 10px;
+  border: 2px solid #c0c0d0;
+  background: linear-gradient(#5a5a70, #33334a);
+  font-size: 13px;
+  font-weight: bold;
+  font-variant-numeric: tabular-nums;
+}
+
+#soundMini.off {
+  border-color: #ff9090;
+  background: linear-gradient(#a03040, #601828);
+}
+
 /* 一時停止中の表示（操作ボタンより下に重ね、ボタンは押せるようにしておく） */
 #pauseOverlay {
   position: fixed;
@@ -1050,40 +1068,84 @@ button {
   #zeroWarn {
     top: 136px;
   }
+  /* 開いた一覧は、保存などのボタンや音の設定の小窓より手前に出す */
+  #info.open {
+    z-index: 7;
+  }
 
-  /* 下の段：保存・一時停止・音の設定を横一列に並べる */
+  /* 保存・一時停止・音の設定は、画面の上の「LEVEL」と同じ行の左側に、小さめのボタンとして並べる。
+     遊んでいる間によく押すボタンではないので上へ移し、下のボタンの段を減らして、
+     受け皿や CHECK の部分（コインを獲得するところ）がボタンに隠れないようにする。
+     LEVEL の下の行は空けて、JP の皿（JP 抽選中にカメラが寄ったときも）にかからないようにする */
   #controls {
+    top: 56px;
     left: 6px;
-    right: 6px;
-    bottom: 6px;
+    right: auto;
+    bottom: auto;
     flex-wrap: nowrap;
   }
+  /* デモモードでは、左上の「デモ」の札の右に並べる（デモには保存ボタンがないので、同じ行に収まる） */
+  body:has(#modeBadge) #controls {
+    left: 68px;
+  }
   #saveBtn {
-    flex: 1;
-    width: auto;
-    min-width: 0;
+    width: 52px;
+    height: 32px;
+    font-size: 13px;
+  }
+  /* 保存できないときは、ボタンを暗くするだけにして、理由の文字は出さない（押すと理由が出る） */
+  #saveBtn .why {
+    display: none;
+  }
+  #saveBtn.blocked {
+    font-size: 13px;
+    white-space: nowrap;
+    opacity: 0.45;
+  }
+  /* 一時停止は記号だけにする（止めている間は「▶ 再開」と出す） */
+  #pauseBtn {
+    width: 64px;
+    height: 32px;
+    font-size: 13px;
+  }
+  #pauseBtn:not(.active) .lbl {
+    display: none;
+  }
+  #soundMini {
+    display: block;
+  }
+  /* 音の設定（ON/OFF と音量）は、「🔊 5」を押したときだけ、ボタンの下に小窓として出す */
+  #soundGroup {
+    display: none;
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    background: rgba(10, 8, 24, 0.92);
+  }
+  #controls.soundOpen #soundGroup {
+    display: flex;
   }
 
-  /* その上の段：目押し・ゴールドラッシュ（左右に半分ずつ） */
+  /* 下の段：目押し・ゴールドラッシュ（左右に半分ずつ） */
   #manualBtn {
     left: 6px;
     right: auto;
-    bottom: 56px;
+    bottom: 6px;
     width: calc(50% - 9px);
     height: 64px;
   }
   #sweepBtn {
     right: 6px;
-    bottom: 56px;
+    bottom: 6px;
     width: calc(50% - 9px);
     height: 64px;
     justify-content: center;
   }
-  /* いちばん上の段：操作ボタン（↑・↓・投入）。投入は右手の親指で押しやすいよう右に大きく */
+  /* その上の段：操作ボタン（↑・↓・投入）。投入は右手の親指で押しやすいよう右に大きく */
   #touchPad {
     left: 6px;
     right: 6px;
-    bottom: 126px;
+    bottom: 76px;
     width: auto;
     height: 60px;
   }
@@ -1091,7 +1153,7 @@ button {
     flex-basis: 72px;
   }
   #toast {
-    bottom: 196px;
+    bottom: 146px;
   }
 
   #title .buttons {
@@ -1116,6 +1178,27 @@ button {
   #title .mode {
     padding: 12px 16px;
     gap: 10px;
+  }
+}
+
+/* スマホの縦向きで、高さが短い画面（アドレスバーなどで縦が縮んだときを含む）：
+   下のボタンの段を低くして、受け皿や CHECK の部分がボタンに隠れないようにする */
+@media (max-width: 600px) and (max-height: 720px) {
+  #manualBtn,
+  #sweepBtn {
+    height: 48px;
+    padding-top: 2px;
+    padding-bottom: 2px;
+  }
+  #manualBtn .sub {
+    display: none;
+  }
+  #touchPad {
+    bottom: 60px;
+    height: 48px;
+  }
+  #toast {
+    bottom: 118px;
   }
 }
 
