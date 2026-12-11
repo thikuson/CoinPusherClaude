@@ -1910,6 +1910,103 @@ body.battleMode #dialog button {
   font-size: 18px;
 }
 
+/* バトルの結果：画面の下寄せにし、上の方の背景は薄くして、スクリーンの勝ちポーズと台のコインシャワーを見せる */
+body.battleMode #dialog.battleResult {
+  justify-content: flex-end;
+  gap: 10px;
+  padding-bottom: 4vh;
+  background: linear-gradient(rgba(10, 5, 20, 0.05) 0%, rgba(10, 5, 20, 0.15) 35%, rgba(10, 5, 20, 0.88) 62%);
+}
+
+body.battleMode #dialog.battleResult .label {
+  font-size: 64px;
+  animation: resultPop 0.5s cubic-bezier(0.2, 1.6, 0.4, 1);
+}
+
+body.battleMode #dialog.battleResult .label.win {
+  animation: resultPop 0.5s cubic-bezier(0.2, 1.6, 0.4, 1), winGlow 1.2s ease-in-out 0.5s infinite;
+}
+
+@keyframes resultPop {
+  0% {
+    transform: scale(2.2);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes winGlow {
+  50% {
+    text-shadow:
+      0 0 36px rgba(255, 220, 90, 1),
+      0 0 10px #fff;
+  }
+}
+
+/* 試合の成績（2 列 × 3 行。1 行ずつ出して、数字を数えあげる） */
+#dialog .stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 190px));
+  gap: 4px 18px;
+  padding: 8px 16px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid rgba(255, 215, 90, 0.35);
+}
+
+#dialog .stats .row {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  opacity: 0;
+  transform: translateX(-12px);
+  transition:
+    opacity 0.2s,
+    transform 0.2s;
+}
+
+#dialog .stats .row.show {
+  opacity: 1;
+  transform: none;
+}
+
+#dialog .stats .name {
+  flex: 1;
+  font-size: 14px;
+  opacity: 0.85;
+}
+
+#dialog .stats b {
+  font-size: 22px;
+  color: #ffd75a;
+  font-variant-numeric: tabular-nums;
+}
+
+#dialog .stats .unit {
+  width: 1.2em;
+  font-size: 12px;
+  opacity: 0.8;
+}
+
+@media (max-width: 600px) {
+  body.battleMode #dialog.battleResult .label {
+    font-size: 44px;
+  }
+  #dialog .stats {
+    gap: 2px 12px;
+    padding: 6px 10px;
+  }
+  #dialog .stats .name {
+    font-size: 12px;
+  }
+  #dialog .stats b {
+    font-size: 18px;
+  }
+}
+
 /* キャラクター選択 */
 #charSelect {
   position: fixed;
@@ -3482,3 +3579,287 @@ body.battleMode #touchPad .turn {
   }
 }
 
+
+/* 優勝の表彰の画面 */
+#ceremony {
+  position: fixed;
+  inset: 0;
+  z-index: 31;
+  overflow: hidden auto;
+  color: #fff;
+  background:
+    radial-gradient(ellipse 60% 40% at 50% 52%, rgba(255, 210, 90, 0.28), transparent 70%),
+    radial-gradient(ellipse at center, rgba(40, 18, 70, 0.97), rgba(5, 3, 14, 0.99));
+  animation: ceremonyIn 0.6s ease-out;
+}
+
+@keyframes ceremonyIn {
+  from {
+    opacity: 0;
+  }
+}
+
+#ceremony canvas.fx {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+#ceremony .inner {
+  position: relative;
+  min-height: 100%;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 16px 10px;
+}
+
+#ceremony .title {
+  font-size: 76px;
+  font-weight: 900;
+  letter-spacing: 0.14em;
+  color: #ffd75a;
+  background: linear-gradient(100deg, #ffd75a 30%, #fffbe0 45%, #ffd75a 60%) 0 0 / 300% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 0 18px rgba(255, 200, 60, 0.85));
+  animation:
+    champTitle 0.9s cubic-bezier(0.2, 1.5, 0.4, 1),
+    champShine 2.4s linear 0.9s infinite;
+}
+
+@keyframes champTitle {
+  from {
+    transform: scale(3);
+    opacity: 0;
+  }
+}
+
+@keyframes champShine {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -50% 0;
+  }
+}
+
+#ceremony .stage {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-bottom: 14px;
+}
+
+/* キャラの立つ金色の台 */
+#ceremony .stage::after {
+  content: "";
+  position: absolute;
+  left: -30px;
+  right: -30px;
+  bottom: 0;
+  height: 26px;
+  border-radius: 50%;
+  background: radial-gradient(ellipse at center, #ffe58a, #b07a18 70%, transparent 72%);
+  box-shadow: 0 0 40px rgba(255, 210, 90, 0.6);
+  z-index: -1;
+}
+
+#ceremony .heroes {
+  display: flex;
+  align-items: flex-end;
+  animation: heroJump 1.4s ease-in-out 1s infinite;
+}
+
+#ceremony .heroes canvas {
+  display: block;
+}
+
+@keyframes heroJump {
+  0%,
+  60%,
+  100% {
+    transform: none;
+  }
+  75% {
+    transform: translateY(-14px);
+  }
+}
+
+#ceremony .trophy {
+  margin-right: -10px;
+  filter: drop-shadow(0 0 16px rgba(255, 215, 90, 0.8));
+  animation: trophyIn 0.8s cubic-bezier(0.2, 1.5, 0.4, 1) 0.4s backwards;
+}
+
+@keyframes trophyIn {
+  from {
+    transform: translateY(-120px) rotate(-20deg);
+    opacity: 0;
+  }
+}
+
+#ceremony .name {
+  font-size: 28px;
+  font-weight: 900;
+  color: #fff6c8;
+  text-shadow: 0 0 14px rgba(255, 210, 90, 0.8);
+}
+
+#ceremony .beaten {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 14px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.4);
+}
+
+#ceremony .beaten .cap {
+  font-size: 13px;
+  opacity: 0.85;
+  writing-mode: vertical-rl;
+}
+
+#ceremony .foe {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+#ceremony .foe .face {
+  display: flex;
+  filter: grayscale(0.6) brightness(0.85);
+}
+
+#ceremony .foe .face canvas {
+  display: block;
+  width: 56px;
+  height: auto;
+}
+
+#ceremony.doubles .foe .face canvas {
+  width: 40px;
+}
+
+#ceremony .foe .rnd {
+  font-size: 11px;
+  opacity: 0.85;
+}
+
+#ceremony .stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 170px));
+  gap: 4px 16px;
+  padding: 8px 16px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.45);
+  border: 1px solid rgba(255, 215, 90, 0.35);
+}
+
+#ceremony .stats .row {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  opacity: 0;
+  transform: translateX(-12px);
+  transition:
+    opacity 0.2s,
+    transform 0.2s;
+}
+
+#ceremony .stats .row.show {
+  opacity: 1;
+  transform: none;
+}
+
+#ceremony .stats .name {
+  flex: 1;
+  font-size: 14px;
+  font-weight: normal;
+  color: #fff;
+  text-shadow: none;
+  opacity: 0.85;
+}
+
+#ceremony .stats b {
+  font-size: 22px;
+  color: #ffd75a;
+  font-variant-numeric: tabular-nums;
+}
+
+#ceremony .stats .unit {
+  width: 1.2em;
+  font-size: 12px;
+  opacity: 0.8;
+}
+
+#ceremony .buttons {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+}
+
+#ceremony button {
+  min-width: 160px;
+  padding: 10px 18px;
+  border-radius: 10px;
+  border: 2px solid #ffe58a;
+  background: linear-gradient(#e0a830, #9a6a12);
+  color: #fff;
+  font-size: 17px;
+  font-weight: bold;
+  cursor: pointer;
+}
+
+#ceremony .demoNote {
+  font-size: 15px;
+  opacity: 0.85;
+}
+
+@media (max-width: 600px) {
+  #ceremony .inner {
+    gap: 8px;
+  }
+  #ceremony .title {
+    font-size: 44px;
+  }
+  #ceremony .heroes canvas {
+    width: auto;
+    height: 170px;
+  }
+  #ceremony.doubles .heroes canvas {
+    height: 130px;
+  }
+  #ceremony .trophy canvas {
+    width: 72px;
+    height: auto;
+  }
+  #ceremony .name {
+    font-size: 20px;
+  }
+  #ceremony .stats {
+    grid-template-columns: repeat(2, minmax(0, 160px));
+    gap: 2px 12px;
+    padding: 6px 10px;
+  }
+  #ceremony .stats .name {
+    font-size: 12px;
+  }
+  #ceremony .stats b {
+    font-size: 18px;
+  }
+  #ceremony button {
+    min-width: 0;
+    padding: 8px 12px;
+    font-size: 14px;
+  }
+}

@@ -291,6 +291,46 @@ export function playVictory(): void {
   for (const f of [523, 659, 784, 1047]) tone(f, 1.0, 1.4, "triangle", 0.05);
 }
 
+/**
+ * 優勝したときの、長めのファンファーレ（約 6 秒）。
+ * 前ぶれの連打 → 上がっていく主旋律 → もう一度高く繰り返す → 長く伸ばす和音、の順に鳴らす
+ */
+export function playChampion(): void {
+  // 前ぶれ：同じ音を 3 回たたいてから、上へ駆け上がる
+  [392, 392, 392].forEach((f, i) => tone(f, i * 0.12, 0.1, "square", 0.05));
+  [392, 523, 659, 784].forEach((f, i) => tone(f, 0.42 + i * 0.07, 0.09, "square", 0.05));
+  // 主旋律（低音の和音を、拍ごとに添える）
+  const beat = 0.22;
+  const t0 = 0.8;
+  const melody: [number, number][] = [
+    [1047, 2], [784, 1], [880, 1], [1047, 2], [1175, 2],
+    [1319, 3], [1175, 1], [1047, 2], [880, 2],
+    [988, 2], [1047, 2], [1175, 2], [1319, 2],
+    [1568, 6],
+  ];
+  let t = t0;
+  for (const [f, len] of melody) {
+    tone(f, t, beat * len * 0.92, "square", 0.055);
+    tone(f / 2, t, beat * len * 0.9, "triangle", 0.05);
+    t += beat * len;
+  }
+  // 最後に、長く伸ばす和音と、高いきらめき
+  for (const f of [523, 659, 784, 1047, 1319]) tone(f, t, 2.2, "triangle", 0.045);
+  [2093, 2637, 3136, 4186].forEach((f, i) => tone(f, t + 0.1 + i * 0.09, 0.25, "sine", 0.03));
+}
+
+/** 花火が開いたときの、小さく弾ける音 */
+export function playFirework(): void {
+  tone(180 + Math.random() * 80, 0, 0.25, "sawtooth", 0.025, 60);
+  tone(1800 + Math.random() * 600, 0.02, 0.18, "sine", 0.015, 900);
+}
+
+/** 成績の数字を数え終えたときの、短い「ピッ」という音 */
+export function playTally(): void {
+  tone(1319, 0, 0.07, "square", 0.035);
+  tone(1760, 0.05, 0.1, "square", 0.03);
+}
+
 /** 負けたときの、下がっていく音 */
 export function playDefeat(): void {
   [523, 466, 415, 349].forEach((f, i) => tone(f, i * 0.28, 0.32, "triangle", 0.08));

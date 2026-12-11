@@ -15,10 +15,12 @@ import * as THREE from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import RAPIER from "@dimforge/rapier3d-simd-compat";
 import {
+  playChampion,
   playClink,
   playDefeat,
   playDodge,
   playFanfare,
+  playFirework,
   playHeal,
   playHit,
   playJackpot,
@@ -28,6 +30,7 @@ import {
   playReelStart,
   playReelStop,
   playSkill,
+  playTally,
   playThunk,
   playTurn,
   playVictory,
@@ -920,8 +923,13 @@ let phaseTime = 0; // いまの段階に入ってからの秒数
 let turnLeft = TURN_TIME; // ターンの残り秒数
 let drops = 0; // このターンに投入した枚数
 let maxDrops = 6; // このターンに投入できる上限（キャラの上限。スキルで増える）
-/** 調整用の集計（入れた枚数・受け皿に落ちた枚数・最大コンボ） */
-const stats = { put: [0, 0, 0, 0], won: [0, 0, 0, 0], maxCombo: [0, 0, 0, 0], side: [0, 0, 0, 0], skill: [0, 0, 0, 0] };
+/**
+ * 試合の集計（選手ごと。入れた枚数・受け皿に落ちた枚数・最大コンボ・サイド落ち・スキルの回数・与えたダメージ）。
+ * 結果の画面の成績と、調整用の自動対戦の集計に使う。試合を始めるときに 0 に戻す
+ */
+const stats = { put: [0, 0, 0, 0], won: [0, 0, 0, 0], maxCombo: [0, 0, 0, 0], side: [0, 0, 0, 0], skill: [0, 0, 0, 0], dmg: [0, 0, 0, 0] };
+/** 大会を通した 1P チームの成績（優勝の表彰の画面に出す。大会を始めるときに 0 に戻す） */
+const tourStats = { dmg: 0, maxCombo: 0, put: 0, won: 0, side: 0, skill: 0, ko: 0 };
 let combo = 0; // いまのコンボ数（前のコインから COMBO_WINDOW 秒以内に落ち続けた枚数）
 let comboTimer = 0; // コンボが途切れるまでの残り秒数
 let skillUsed = false; // このターンにスキルを使ったか
@@ -1020,7 +1028,10 @@ function heal(side: number, n: number): void {
 function applyDamage(side: number, n: number): void {
   if (phase === "over" || !alive(side)) return;
   const f = fighters[side];
-  if (owner >= 0 && f.team !== teamOf(owner)) turnDamage += Math.min(n, f.hp);
+  if (owner >= 0 && f.team !== teamOf(owner)) {
+    turnDamage += Math.min(n, f.hp);
+    stats.dmg[owner] += Math.min(n, f.hp);
+  }
   f.hp = Math.max(0, f.hp - n);
   screen.setHp(side, f.hp);
   if (f.hp <= 0) {
@@ -2558,6 +2569,7 @@ function createTournament(playerIds: CharId[]): void {
   const entrants = shuffle([mine, ...others]);
   const player = entrants.indexOf(mine);
   tour = { entrants, player, drawn: false, round: 0, winners: [], out: false, lostRound: 0, shown: new Set() };
+  for (const k of Object.keys(tourStats) as (keyof typeof tourStats)[]) tourStats[k] = 0;
 }
 
 /** その回戦で、番号 i の選手と戦う相手の番号（まだ決まっていなければ -1） */
@@ -2966,8 +2978,8 @@ function enterBracketStep(): void {
   }
   if (s.kind === "champ") {
     brView.champ = true;
-    if (tour.winners[2]?.[0] === tour.player) playFanfare();
-    else playReelStop();
+    // 1P が優勝したときは、このあと表彰の画面で長いファンファーレを鳴らすので、ここは短い音だけにする
+    playReelStop();
     const colors = ["#ffd75a", "#ff6070", "#7fdcff", "#80ff90", "#d090ff"];
     for (let i = 0; i < 140; i++)
       brView.confetti.push({
@@ -3187,11 +3199,264 @@ function showBracket(): void {
       });
     }
   };
-  playBracketSteps(steps, DEMO ? demoNext : null);
+  // 1P が優勝したときは、表の「優勝は○○！」を見せてから、表彰の画面を開く
+  const champion = tour.round >= 3 && !tour.out && tour.winners[2]?.[0] === tour.player;
+  const afterSteps = champion
+    ? () => window.setTimeout(() => showChampionCeremony(DEMO ? demoNext : null), 900)
+    : DEMO
+      ? demoNext
+      : null;
+  playBracketSteps(steps, afterSteps);
   updateBracketHead();
   cancelAnimationFrame(brView.raf);
   brView.last = performance.now();
   brView.raf = requestAnimationFrame(bracketLoop);
+}
+
+// ---------------------------------------------------------------
+// 優勝の表彰の画面
+// ---------------------------------------------------------------
+interface CeremonyFx {
+  spark: { x: number; y: number; vx: number; vy: number; color: string; time: number; life: number }[];
+  confetti: { x: number; y: number; vx: number; vy: number; rot: number; vr: number; color: string }[];
+  time: number;
+  nextFirework: number;
+}
+
+/**
+ * 1P が優勝したときの表彰の画面。スポットライトの当たる台にキャラを大きく出し、トロフィー・花火・紙吹雪で祝う。
+ * 下に、倒した 3 人（3 組）の顔と、大会を通した成績を出す。長いファンファーレを鳴らす
+ * @param onShown デモのとき、出し終えてから呼ぶ（残り秒数を数えて、最初からやり直す）
+ */
+function showChampionCeremony(onShown: (() => void) | null): void {
+  if (!bracketEl.isConnected) return;
+  const el = document.createElement("div");
+  el.id = "ceremony";
+  if (DOUBLES) el.classList.add("doubles");
+  const me = tour.entrants[tour.player];
+  const beaten = [0, 1, 2].map((r) => opponentOf(tour.player, r)).filter((i) => i >= 0);
+  const stat = (name: string, v: number, unit: string) =>
+    `<div class="row"><span class="name">${name}</span><b data-v="${v}">0</b><span class="unit">${unit}</span></div>`;
+  const buttons = DEMO
+    ? `<div class="demoNote"></div>`
+    : `<button id="cAgain">${DOUBLES ? "同じ 2 人でもう一度" : "同じキャラでもう一度"}</button>` +
+      `<button id="cReselect">キャラを選び直す</button>` +
+      `<button id="cMenu">メニューへ</button>`;
+  el.innerHTML =
+    `<canvas class="fx"></canvas>` +
+    `<div class="inner">` +
+    `<div class="title">CHAMPION</div>` +
+    `<div class="stage"><div class="trophy"></div><div class="heroes"></div></div>` +
+    `<div class="name">${entryName(me)}</div>` +
+    `<div class="beaten"><span class="cap">倒した相手</span>${beaten.map((_, k) => `<div class="foe"><div class="face"></div><div class="rnd">${ROUND_NAMES[k]}</div></div>`).join("")}</div>` +
+    `<div class="stats">` +
+    stat("与えたダメージ", tourStats.dmg, "") +
+    stat("最大コンボ", tourStats.maxCombo, "") +
+    stat("K.O.", tourStats.ko, "回") +
+    stat("投入", tourStats.put, "枚") +
+    stat("受け皿へ", tourStats.won, "枚") +
+    stat("スキル", tourStats.skill, "回") +
+    `</div>` +
+    `<div class="buttons">${buttons}</div>` +
+    `</div>`;
+  // キャラは勝ちポーズで大きく、トロフィーは絵で描く
+  const heroScale = DOUBLES ? 5 : 7;
+  me.forEach((c, k) => el.querySelector(".heroes")!.appendChild(makePortrait(c.id, heroScale, "win", k === 1, c.variant)));
+  el.querySelector(".trophy")!.appendChild(drawTrophy());
+  beaten.forEach((idx, k) => {
+    const face = el.querySelectorAll(".foe .face")[k];
+    for (const c of tour.entrants[idx]) face.appendChild(makePortrait(c.id, 2, "lose", true, c.variant));
+  });
+  document.body.appendChild(el);
+  playChampion();
+  countUpStats(el);
+  el.querySelector("#cAgain")?.addEventListener("click", () => (location.href = battleUrl(me.map((c) => c.id))));
+  el.querySelector("#cReselect")?.addEventListener("click", () => (location.href = battleUrl([])));
+  el.querySelector("#cMenu")?.addEventListener("click", () => (location.href = location.pathname));
+  // 背景の演出（スポットライト・花火・紙吹雪）
+  const canvas = el.querySelector<HTMLCanvasElement>("canvas.fx")!;
+  const fx: CeremonyFx = { spark: [], confetti: [], time: 0, nextFirework: 0.3 };
+  const colors = ["#ffd75a", "#ff6070", "#7fdcff", "#80ff90", "#d090ff", "#ffffff"];
+  const resize = () => {
+    canvas.width = Math.round(innerWidth * Math.min(2, devicePixelRatio));
+    canvas.height = Math.round(innerHeight * Math.min(2, devicePixelRatio));
+  };
+  resize();
+  addEventListener("resize", resize);
+  const burstConfetti = (n: number) => {
+    for (let i = 0; i < n; i++)
+      fx.confetti.push({
+        x: Math.random(),
+        y: -0.05 - Math.random() * 0.3,
+        vx: (Math.random() - 0.5) * 0.08,
+        vy: 0.12 + Math.random() * 0.15,
+        rot: Math.random() * Math.PI,
+        vr: (Math.random() - 0.5) * 8,
+        color: colors[i % colors.length],
+      });
+  };
+  burstConfetti(160);
+  let last = performance.now();
+  const loop = (now: number) => {
+    if (!el.isConnected) {
+      removeEventListener("resize", resize);
+      return;
+    }
+    const dt = Math.min(0.1, (now - last) / 1000);
+    last = now;
+    stepCeremony(fx, dt, colors);
+    if (fx.time < 8 && Math.random() < dt * 6) burstConfetti(3);
+    drawCeremony(canvas, fx);
+    requestAnimationFrame(loop);
+  };
+  requestAnimationFrame(loop);
+  if (onShown) {
+    // デモは、表彰の画面の下に残り秒数を出し、時間がたったら最初からやり直す
+    demoCountdown(el.querySelector(".demoNote"), DEMO_RESTART_WAIT, (s) => `${s} 秒後に最初からやり直します`, () => (location.href = battleUrl([])));
+  }
+}
+
+/** 表彰の画面の花火と紙吹雪を dt 秒進める（位置は画面の幅・高さに対する割合） */
+function stepCeremony(fx: CeremonyFx, dt: number, colors: string[]): void {
+  fx.time += dt;
+  fx.nextFirework -= dt;
+  if (fx.nextFirework <= 0) {
+    fx.nextFirework = 0.35 + Math.random() * 0.5;
+    const x = 0.12 + Math.random() * 0.76;
+    const y = 0.1 + Math.random() * 0.3;
+    const color = colors[Math.floor(Math.random() * (colors.length - 1))];
+    const n = 44;
+    for (let k = 0; k < n; k++) {
+      const a = (k / n) * Math.PI * 2;
+      const v = 0.22 + Math.random() * 0.06;
+      fx.spark.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, color, time: 0, life: 1 + Math.random() * 0.5 });
+    }
+    playFirework();
+  }
+  for (let i = fx.spark.length - 1; i >= 0; i--) {
+    const p = fx.spark[i];
+    p.time += dt;
+    p.vy += 0.18 * dt;
+    p.vx *= 1 - 1.3 * dt;
+    p.vy *= 1 - 1.3 * dt;
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    if (p.time >= p.life) fx.spark.splice(i, 1);
+  }
+  for (const p of fx.confetti) {
+    p.x += (p.vx + Math.sin(fx.time * 2 + p.rot) * 0.03) * dt;
+    p.y += p.vy * dt;
+    p.rot += p.vr * dt;
+  }
+  fx.confetti = fx.confetti.filter((p) => p.y < 1.05);
+}
+
+/** 表彰の画面の背景（左右から振れるスポットライト・花火・紙吹雪） */
+function drawCeremony(canvas: HTMLCanvasElement, fx: CeremonyFx): void {
+  const g = canvas.getContext("2d")!;
+  const w = canvas.width;
+  const h = canvas.height;
+  g.clearRect(0, 0, w, h);
+  g.save();
+  g.globalCompositeOperation = "lighter";
+  // スポットライト：左右の上から、キャラの立つ台を照らして、ゆっくり振れる
+  for (const side of [-1, 1]) {
+    const sx = w / 2 + side * w * 0.55;
+    const sy = -h * 0.05;
+    const tx = w / 2 + Math.sin(fx.time * 0.9 + (side > 0 ? 1.5 : 0)) * w * 0.12;
+    const ty = h * 0.48;
+    const ang = Math.atan2(ty - sy, tx - sx);
+    const len = Math.hypot(tx - sx, ty - sy) * 1.25;
+    const grad = g.createLinearGradient(sx, sy, sx + Math.cos(ang) * len, sy + Math.sin(ang) * len);
+    grad.addColorStop(0, "rgba(255, 245, 200, 0.35)");
+    grad.addColorStop(1, "rgba(255, 245, 200, 0)");
+    g.fillStyle = grad;
+    g.beginPath();
+    g.moveTo(sx, sy);
+    g.arc(sx, sy, len, ang - 0.13, ang + 0.13);
+    g.closePath();
+    g.fill();
+  }
+  // 花火
+  for (const p of fx.spark) {
+    const k = p.time / p.life;
+    g.globalAlpha = 1 - k;
+    g.fillStyle = p.color;
+    g.beginPath();
+    g.arc(p.x * w, p.y * h, Math.max(1.5, h * 0.004) * (1 - k * 0.6), 0, Math.PI * 2);
+    g.fill();
+  }
+  g.restore();
+  // 紙吹雪
+  const size = Math.max(5, h * 0.009);
+  for (const p of fx.confetti) {
+    g.save();
+    g.translate(p.x * w, p.y * h);
+    g.rotate(p.rot);
+    g.scale(1, Math.cos(p.rot * 1.7));
+    g.fillStyle = p.color;
+    g.fillRect(-size, -size / 2, size * 2, size);
+    g.restore();
+  }
+}
+
+/** 金色のトロフィーの絵 */
+function drawTrophy(): HTMLCanvasElement {
+  const c = document.createElement("canvas");
+  c.width = 120;
+  c.height = 140;
+  const g = c.getContext("2d")!;
+  const gold = g.createLinearGradient(20, 0, 100, 0);
+  gold.addColorStop(0, "#a8761c");
+  gold.addColorStop(0.35, "#ffe58a");
+  gold.addColorStop(0.6, "#ffc93a");
+  gold.addColorStop(1, "#9a6a12");
+  g.fillStyle = gold;
+  g.strokeStyle = "#6a4608";
+  g.lineWidth = 3;
+  // 取っ手
+  g.lineWidth = 9;
+  g.strokeStyle = "#e0a830";
+  for (const side of [-1, 1]) {
+    g.beginPath();
+    g.arc(60 + side * 38, 36, 16, side < 0 ? Math.PI * 0.5 : -Math.PI * 0.5, side < 0 ? Math.PI * 1.5 : Math.PI * 0.5, side > 0);
+    g.stroke();
+  }
+  g.lineWidth = 3;
+  g.strokeStyle = "#6a4608";
+  // 杯
+  g.beginPath();
+  g.moveTo(22, 12);
+  g.lineTo(98, 12);
+  g.quadraticCurveTo(98, 76, 60, 84);
+  g.quadraticCurveTo(22, 76, 22, 12);
+  g.closePath();
+  g.fill();
+  g.stroke();
+  // 柄と台
+  g.fillRect(52, 84, 16, 22);
+  g.strokeRect(52, 84, 16, 22);
+  g.beginPath();
+  g.moveTo(34, 106);
+  g.lineTo(86, 106);
+  g.lineTo(92, 124);
+  g.lineTo(28, 124);
+  g.closePath();
+  g.fill();
+  g.stroke();
+  g.fillStyle = "#3a2a10";
+  g.fillRect(24, 124, 72, 12);
+  // 星
+  g.fillStyle = "#fff6c8";
+  g.beginPath();
+  for (let k = 0; k < 10; k++) {
+    const r = k % 2 === 0 ? 14 : 6;
+    const a = -Math.PI / 2 + (k * Math.PI) / 5;
+    g.lineTo(60 + Math.cos(a) * r, 42 + Math.sin(a) * r);
+  }
+  g.closePath();
+  g.fill();
+  return c;
 }
 
 // ---------------------------------------------------------------
@@ -3235,6 +3500,56 @@ function demoCountdown(el: Element | null, sec: number, text: (s: number) => str
 // ---------------------------------------------------------------
 // 勝負の終わり
 // ---------------------------------------------------------------
+const VICTORY_COINS = 45; // 勝ったときに、払い出し口から台へ降らせるコインの枚数（祝いの演出。手持ちには入らない）
+
+interface MatchResult {
+  dmg: number;
+  maxCombo: number;
+  put: number;
+  won: number;
+  side: number;
+  skill: number;
+}
+
+/** 結果の画面に出す、1P チームの成績の表（数字は countUpStats で 0 から数えあげる） */
+function resultStatsHtml(r: MatchResult): string {
+  const rows: [string, number, string][] = [
+    ["与えたダメージ", r.dmg, ""],
+    ["最大コンボ", r.maxCombo, ""],
+    ["投入", r.put, "枚"],
+    ["受け皿へ", r.won, "枚"],
+    ["サイド落ち", r.side, "枚"],
+    ["スキル", r.skill, "回"],
+  ];
+  return (
+    `<div class="stats">` +
+    rows.map(([name, v, unit]) => `<div class="row"><span class="name">${name}</span><b data-v="${v}">0</b><span class="unit">${unit}</span></div>`).join("") +
+    `</div>`
+  );
+}
+
+/** 成績の行を 1 行ずつ出し、数字を 0 から数えあげる（数え終えるたびに「ピッ」と鳴らす） */
+function countUpStats(root: HTMLElement): void {
+  const rows = [...root.querySelectorAll<HTMLElement>(".stats .row")];
+  rows.forEach((row, k) => {
+    window.setTimeout(() => {
+      if (!row.isConnected) return;
+      row.classList.add("show");
+      const b = row.querySelector<HTMLElement>("b")!;
+      const v = Number(b.dataset.v);
+      const t0 = performance.now();
+      const dur = v > 0 ? 450 : 0;
+      const tick = (now: number) => {
+        if (!b.isConnected) return;
+        const k2 = dur > 0 ? Math.min(1, (now - t0) / dur) : 1;
+        b.textContent = String(Math.round(v * (1 - (1 - k2) ** 3)));
+        if (k2 < 1) requestAnimationFrame(tick);
+        else playTally();
+      };
+      requestAnimationFrame(tick);
+    }, 500 + k * 280);
+  });
+}
 /**
  * 勝負をつける（winner：0 が 1P、1 が CPU、2 が引き分け）
  * @param delay 結果を出すまでの秒数（KO のときは、スクリーンへ寄せたカメラが戻ってから出す）
@@ -3253,6 +3568,24 @@ function endGame(winner: 0 | 1 | 2, reason: string, delay = 2.2): void {
   hideBanner();
   hideTurnResult();
   const [label, cls] = winner === 2 ? ["DRAW", "draw"] : winner === 0 ? ["YOU WIN!", "win"] : ["YOU LOSE…", "over"];
+  // 大会を通した 1P チームの成績に、この試合の分を足す（優勝の表彰の画面に出す）
+  const mine = membersOf(0);
+  const sum = (arr: number[]) => mine.reduce((a, i) => a + arr[i], 0);
+  const result = {
+    dmg: sum(stats.dmg),
+    maxCombo: Math.max(...mine.map((i) => stats.maxCombo[i])),
+    put: sum(stats.put),
+    won: sum(stats.won),
+    side: sum(stats.side),
+    skill: sum(stats.skill),
+  };
+  tourStats.dmg += result.dmg;
+  tourStats.maxCombo = Math.max(tourStats.maxCombo, result.maxCombo);
+  tourStats.put += result.put;
+  tourStats.won += result.won;
+  tourStats.side += result.side;
+  tourStats.skill += result.skill;
+  tourStats.ko += membersOf(1).filter((i) => fighters[i].hp <= 0).length;
   window.setTimeout(() => {
     if (winner === 0) playVictory();
     else playDefeat();
@@ -3266,12 +3599,17 @@ function endGame(winner: 0 | 1 | 2, reason: string, delay = 2.2): void {
     dialogEl.innerHTML =
       `<div class="label ${cls}">${label}</div>` +
       `<div class="text">${reason}</div>` +
+      resultStatsHtml(result) +
       `<div class="buttons">${button}</div>`;
-    dialogEl.classList.add("on");
-    screen.celebrate = true; // 結果が出てから、勝ったキャラが喜ぶ
+    // バトルの結果は、画面の下寄せにして背景を薄くし、上のスクリーンの勝ちポーズと台のコインシャワーが見えるようにする
+    dialogEl.classList.add("on", "battleResult");
+    countUpStats(dialogEl);
+    screen.celebrate = true; // 結果が出てから、勝ったキャラが喜ぶ（スクリーンの真ん中に出て、花火が上がる）
+    // 勝ったときは、払い出し口から台へコインを降らせて祝う（試合はもう終わっているので、手持ちには入らない）
+    if (winner === 0) payoutLeft += VICTORY_COINS;
     const opp = membersOf(1).map((i) => fighters[i].char);
     const goNext = () => {
-      dialogEl.classList.remove("on");
+      dialogEl.classList.remove("on", "battleResult");
       resolveOtherMatches(tour.round, winner === 0);
       if (winner === 0) {
         tour.round++;
@@ -3286,7 +3624,7 @@ function endGame(winner: 0 | 1 | 2, reason: string, delay = 2.2): void {
       showBracket();
     };
     const retry = () => {
-      dialogEl.classList.remove("on");
+      dialogEl.classList.remove("on", "battleResult");
       startMatch(opp);
     };
     dialogEl.querySelector("#next")?.addEventListener("click", goNext);
@@ -3334,6 +3672,7 @@ let matchCount = 0;
 function startMatch(cpu: Entry, me: Entry = tour.entrants[tour.player]): void {
   if (matchCount > 0) resetTable();
   matchCount++;
+  for (const k of Object.keys(stats) as (keyof typeof stats)[]) stats[k].fill(0);
   // 選手の番号は、0：1P、1：敵の 1 人目、2：バディ、3：敵の 2 人目（偶数が味方、奇数が敵）
   const chars: CharDef[] = [];
   for (let k = 0; k < me.length; k++) chars.push(me[k], cpu[k]);
@@ -3372,6 +3711,7 @@ function startMatch(cpu: Entry, me: Entry = tour.entrants[tour.player]): void {
   screen = new BattleScreen(fighters.map((f) => f.char));
   screen.maxTurn = MAX_TURNS;
   // とどめの攻撃が動き出す瞬間に、カメラをスクリーンへ寄せ始める（アッパーの出だしから寄った状態で見せる）
+  screen.onFirework = () => playFirework();
   screen.onFinisher = (target) => {
     koHold = Math.max(koHold, aliveOf(fighters[target].team).length > 1 ? KO_CAM_TIME_SUB : KO_CAM_TIME);
   };
@@ -3545,7 +3885,8 @@ function stepPayout(): void {
   if (body) {
     turnCoins.push(body);
     payoutLeft--;
-    payoutTimer = 0.12;
+    // 勝ったあとのコインシャワーは、間を詰めて一気に降らせる
+    payoutTimer = phase === "over" ? 0.045 : 0.12;
   }
 }
 
@@ -3637,8 +3978,7 @@ if (import.meta.env.DEV) {
     },
     // 調整用：結果の画面を出さずに、同じ相手ともう 1 試合する
     rematch: () => {
-      dialogEl.classList.remove("on");
-      for (const k of ["put", "won", "maxCombo", "side", "skill"] as const) stats[k] = [0, 0, 0, 0];
+      dialogEl.classList.remove("on", "battleResult");
       startMatch(membersOf(1).map((i) => fighters[i].char));
     },
     aim: (deg: number) => launchers[0].setAim(THREE.MathUtils.degToRad(deg)),

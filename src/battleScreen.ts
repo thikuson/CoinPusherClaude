@@ -110,6 +110,20 @@ interface Impact {
   time: number;
 }
 
+/** 勝ったあとの花火の火花 */
+interface Spark {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  color: string;
+  time: number;
+  life: number;
+}
+
+const WIN_MOVE_TIME = 0.8; // 勝ったキャラが、スクリーンの真ん中へ出てくるまでの秒数
+const FIREWORK_INTERVAL = 0.55; // 花火を打ち上げる間隔（秒）
+
 interface CutIn {
   side: 0 | 1; // チーム（帯の色と、滑り込む向き）
   title: string;
@@ -197,6 +211,11 @@ export class BattleScreen {
   private readonly swap = [0, 0];
   /** とどめの攻撃が動き出す前に呼ぶ（battle.ts で、カメラをスクリーンへ寄せ始める） */
   onFinisher: ((target: number) => void) | null = null;
+  /** 勝ったあとの花火が開いたときに呼ぶ（battle.ts で音を鳴らす） */
+  onFirework: (() => void) | null = null;
+  private winBlend = 0; // 勝ったキャラが真ん中へ出てくる進み具合（0〜1。「YOU WIN」などが出てから進める）
+  private fireworkTimer = 0;
+  private readonly sparks: Spark[] = [];
 
   constructor(private readonly chars: CharDef[]) {
     this.canvas.width = W;
@@ -240,15 +259,33 @@ export class BattleScreen {
    * （奥へ下がるほど小さく描く）
    */
   private spot(i: number): Spot {
-    const home = this.spots[i];
+    let s = this.spots[i];
     const p = this.swapEase(i);
-    if (p <= 0) return home;
-    const other = this.spots[i < 2 ? i + 2 : i - 2];
-    return {
-      x: home.x + (other.x - home.x) * p,
-      feet: home.feet + (other.feet - home.feet) * p,
-      scale: home.scale + (other.scale - home.scale) * p,
-    };
+    if (p > 0) {
+      const other = this.spots[i < 2 ? i + 2 : i - 2];
+      s = {
+        x: s.x + (other.x - s.x) * p,
+        feet: s.feet + (other.feet - s.feet) * p,
+        scale: s.scale + (other.scale - s.scale) * p,
+      };
+    }
+    // 勝負がついて「YOU WIN」などが出たら、勝ったチームの立っているキャラを、スクリーンの真ん中へ大きく出す
+    const w = this.winSpot(i);
+    if (w) {
+      const k = this.winBlend * this.winBlend * (3 - 2 * this.winBlend);
+      s = { x: s.x + (w.x - s.x) * k, feet: s.feet + (w.feet - s.feet) * k, scale: s.scale + (w.scale - s.scale) * k };
+    }
+    return s;
+  }
+
+  /** 勝ったキャラが真ん中で立つ位置（勝ったチームの、立っているキャラだけ。ほかは null） */
+  private winSpot(i: number): Spot | null {
+    if (this.winBlend <= 0 || this.result < 0 || this.result === 2 || teamOf(i) !== this.result || this.koTime[i] >= 0) return null;
+    const team = this.chars.map((_, j) => j).filter((j) => teamOf(j) === this.result && this.koTime[j] < 0);
+    if (team.length === 1) return { x: W / 2, feet: 486, scale: this.doubles ? 8.0 : 9.6 };
+    const k = team.indexOf(i);
+    // 2 人なら、1 人目（手前の位置の選手）を左、2 人目を右に並べる
+    return { x: W / 2 + (k === 0 ? -130 : 130), feet: 488, scale: 7.2 };
   }
 
   /** いま奥に立っているか（入れ替えが半分を過ぎたら、立ち位置が逆になったとみなす） */
@@ -428,6 +465,7 @@ export class BattleScreen {
     const dt = this.slowLeft > 0 ? realDt * KO_SLOW_RATE : realDt;
     this.slowLeft = Math.max(0, this.slowLeft - realDt);
     for (let i = 0; i < this.n; i++) if (this.koTime[i] >= 0) this.koTime[i] += dt;
+    this.updateCelebration(dt);
     // ダブルスで手前のキャラが倒れ、後ろのキャラが残っていたら、倒れ終わったあとで前後を入れ替える
     // （後ろのキャラが前へ出て、倒れたキャラは奥へ下がる。いったん始めたら最後まで動かす）
     if (this.doubles) {
@@ -528,13 +566,96 @@ export class BattleScreen {
     this.texture.needsUpdate = true;
   }
 
+  /** 勝ったあとの演出（真ん中へ出る動きと、花火）を進める */
+  private updateCelebration(dt: number): void {
+    const winning = this.celebrate && (this.result === 0 || this.result === 1);
+    if (!winning) return;
+    this.winBlend = Math.min(1, this.winBlend + dt / WIN_MOVE_TIME);
+    this.fireworkTimer -= dt;
+    if (this.fireworkTimer <= 0) {
+      this.fireworkTimer = FIREWORK_INTERVAL * (0.7 + Math.random() * 0.6);
+      this.launchFirework();
+    }
+    for (let i = this.sparks.length - 1; i >= 0; i--) {
+      const p = this.sparks[i];
+      p.time += dt;
+      p.vy += 160 * dt;
+      p.vx *= 1 - 1.2 * dt;
+      p.vy *= 1 - 1.2 * dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      if (p.time >= p.life) this.sparks.splice(i, 1);
+    }
+  }
+
+  /** 花火を 1 つ開く（スクリーンの上の方のどこかで、丸く火花が散る） */
+  private launchFirework(): void {
+    const palettes = this.result === 0 ? ["#ffd75a", "#ff8040", "#fff0a0", "#ff5070"] : ["#7fdcff", "#a070ff", "#e0f8ff", "#40a0ff"];
+    const color = palettes[Math.floor(Math.random() * palettes.length)];
+    const x = 120 + Math.random() * (W - 240);
+    const y = 110 + Math.random() * 140;
+    const n = 36;
+    const speed = 180 + Math.random() * 80;
+    for (let k = 0; k < n; k++) {
+      const a = (k / n) * Math.PI * 2 + Math.random() * 0.1;
+      const v = speed * (0.85 + Math.random() * 0.3);
+      this.sparks.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, color, time: 0, life: 0.9 + Math.random() * 0.4 });
+    }
+    this.onFirework?.();
+  }
+
+  /** 勝ったキャラの後ろから広がる光の筋（ゆっくり回る） */
+  private drawWinRays(): void {
+    if (this.winBlend <= 0) return;
+    const g = this.g;
+    const cx = W / 2;
+    const cy = 300;
+    const color = this.result === 0 ? "255, 215, 90" : "120, 210, 255";
+    g.save();
+    g.globalCompositeOperation = "lighter";
+    g.globalAlpha = 0.5 * this.winBlend;
+    const n = 14;
+    const rot = this.time * 0.35;
+    for (let k = 0; k < n; k++) {
+      const a = rot + (k / n) * Math.PI * 2;
+      const grad = g.createRadialGradient(cx, cy, 20, cx, cy, 620);
+      grad.addColorStop(0, `rgba(${color}, 0.55)`);
+      grad.addColorStop(1, `rgba(${color}, 0)`);
+      g.fillStyle = grad;
+      g.beginPath();
+      g.moveTo(cx, cy);
+      g.arc(cx, cy, 640, a - 0.09, a + 0.09);
+      g.closePath();
+      g.fill();
+    }
+    g.restore();
+  }
+
+  /** 花火の火花 */
+  private drawSparks(): void {
+    if (this.sparks.length === 0) return;
+    const g = this.g;
+    g.save();
+    g.globalCompositeOperation = "lighter";
+    for (const p of this.sparks) {
+      const k = p.time / p.life;
+      g.globalAlpha = 1 - k;
+      g.fillStyle = p.color;
+      g.beginPath();
+      g.arc(p.x, p.y, 5 * (1 - k * 0.6), 0, Math.PI * 2);
+      g.fill();
+    }
+    g.restore();
+  }
+
   /** 「K.O.」の文字の濃さ（0 なら出さない）。勝負が決まった KO は出したまま、ダブルスの 1 人目はしばらくして消す */
   private koTextAlpha(): number {
     if (this.lastKo < 0) return 0;
     const t = this.koTime[this.lastKo];
     if (t < 0.15) return 0;
     const k = Math.min(1, (t - 0.15) / 0.15);
-    if (this.finalKo) return k;
+    // 勝負が決まった KO の文字は出したままにし、勝ったキャラが真ん中へ出てくるのに合わせて消す
+    if (this.finalKo) return k * (1 - this.winBlend);
     const [a, b] = KO_TEXT_FADE;
     return k * Math.max(0, Math.min(1, (b - t) / (b - a)));
   }
@@ -589,7 +710,15 @@ export class BattleScreen {
       if (b === attacker) return -1;
       return 0;
     });
-    for (const i of order) this.drawChar(i);
+    this.drawWinRays();
+    for (const i of order) {
+      // 勝ったあとは、負けたチームのキャラを暗くして、勝ったキャラを目立たせる
+      const dim = this.winBlend > 0 && teamOf(i) !== this.result;
+      g.globalAlpha = dim ? 1 - 0.55 * this.winBlend : 1;
+      this.drawChar(i);
+      g.globalAlpha = 1;
+    }
+    this.drawSparks();
     this.drawTargetMark();
     this.drawImpacts();
     this.drawSpillCoins();
