@@ -15,6 +15,7 @@
 
 import * as THREE from "three";
 import { playFanfare, playMiss, playReach, playReelStart, playReelStop } from "./sound";
+import { usesTouchPad } from "./touchPad";
 
 const W = 1024; // 画面の横幅（ピクセル）
 const H = 512; // 画面の高さ（ピクセル）
@@ -556,7 +557,8 @@ export class SlotScreen {
     } else if (this.canStartManual) {
       g.font = `900 40px ${FONT}`;
       g.fillStyle = blink ? "#ffffff" : "#40e0ff";
-      g.fillText("S キーで目押し（保留 1 つ使う）", W / 2, 44);
+      // スマホ・タブレットではキーを押せないので、ボタンの名前で案内する
+      g.fillText(usesTouchPad() ? "目押しボタンで目押し（保留 1 つ使う）" : "S キーで目押し（保留 1 つ使う）", W / 2, 44);
     } else if (this.noticeLeft > 0) {
       g.font = `900 46px ${FONT}`;
       g.fillStyle = blink ? "#ffffff" : "#40e0ff";

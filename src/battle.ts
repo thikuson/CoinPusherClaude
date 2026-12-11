@@ -4,7 +4,7 @@
 // ・自分のターンに受け皿までコインが落ちると、スクリーンの自分のキャラが相手を攻撃する
 // ・1 ターンに投入できるのは 1 枚からキャラごとの上限（6〜8 枚）まで。30 秒たつか、ターン終了ボタンを押すか、上限まで投入すると投入を終え、
 //   投入したコインが落ちきってから相手のターンになる
-// ・相手の HP を 0 にすれば勝ち。手持ちのコインが尽きたら負け。30 ターンたったら HP の多い方の勝ち（同じなら引き分け）
+// ・相手の HP を 0 にすれば勝ち。手持ちのコインが尽きたら負け。15 ターンたったら HP の多い方の勝ち（同じなら引き分け）
 // ・8 名のトーナメントを 3 回勝ち抜けば優勝
 // ・ダブルス（?battle&mode=doubles）では、1P とバディ（CPU）の 2 人組で、敵の 2 人組と戦う。
 //   左の投入機を 1P とバディが、右の投入機を敵の 2 人が使い、4 人が素早さの順に番を回す。
@@ -40,6 +40,7 @@ import { createCoinMaterials } from "./coinTexture";
 import { GainTrails, type ScreenPoint } from "./gainTrails";
 import { BattleScreen } from "./battleScreen";
 import { CHARS, CHAR_IDS, type CharDef, type CharId, getSprite, makePortrait, variantOf } from "./battleChars";
+import { acceptsBoardPointer, createTouchPad, usesTouchPad } from "./touchPad";
 
 const urlParams = new URLSearchParams(location.search);
 /** ダブルス（2 対 2）で遊ぶか。false ならシングルス（1 対 1） */
@@ -111,7 +112,7 @@ const PAYOUT_HALF_W = SCREEN_W / 2 - 0.4;
 // バトルのルール（数字は遊びながら調整する）
 // ---------------------------------------------------------------
 const START_HAND = 40; // 最初の手持ち
-const MAX_TURNS = 30; // このターン数を終えたら、HP で勝ち負けを決める（ターンの数え方は clock を参照）
+const MAX_TURNS = 15; // このターン数を終えたら、HP で勝ち負けを決める（ターンの数え方は clock を参照）
 const TURN_TIME = 30; // 1 ターンの持ち時間（秒）
 // 投入を終えてから相手のターンになるまでの待ち方：投入したコインがすべて止まり、
 // 受け皿へ何も落ちない時間がこの秒数（プッシャーの 1.5 往復分）続いたら、落ちきったとみなす
@@ -141,7 +142,7 @@ const RUSH_TIME = 6; // コインラッシュ・ラッシュメダルで、プ�
 const RUSH_SPEED = 1.6; // そのときのプッシャーの速さ（ふだんの何倍か）
 // ゴールドラッシュターン。このターンになったら、どのキャラも次に自分の番を始めるときに 1 回だけコインが降ってくる
 // （素早いキャラが同じターンに 2 回もらったり、遅いキャラがそのターンに番がなくてもらい損ねたりしないように、1 キャラ 1 回ずつ）
-const GOLD_TURNS = [10, 20];
+const GOLD_TURNS = [5, 10]; // 最大 15 ターンに合わせて、試合の 1/3 と 2/3 のところ
 const GOLD_TURN_COINS = 8; // ゴールドラッシュターンに降ってくる枚数
 const BIG_HIT_FROM = 8; // 1 ターンにこの枚数が落ちたら「○ HIT!」の演出をする
 const BIG_HIT_EVERY = 4; // そのあとは、この枚数ごとに演出する
@@ -337,10 +338,11 @@ const backWallCollider = addStaticBox(
 // ---------------------------------------------------------------
 let screen: BattleScreen; // キャラを選んでから作る
 const screenMat = new THREE.MeshBasicMaterial({ color: 0x101018, toneMapped: false });
+const screenMesh = new THREE.Mesh<THREE.PlaneGeometry, THREE.Material>(new THREE.PlaneGeometry(SCREEN_W, SCREEN_H), screenMat);
+const screenBezels: THREE.Mesh[] = []; // スクリーンの縁（スマホで帯を重ねている間は隠す）
 {
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(SCREEN_W, SCREEN_H), screenMat);
-  mesh.position.set(0, SCREEN_Y, WALL_Z + 0.01);
-  scene.add(mesh);
+  screenMesh.position.set(0, SCREEN_Y, WALL_Z + 0.01);
+  scene.add(screenMesh);
   const bezelMat = new THREE.MeshStandardMaterial({ color: 0xc0c8e0, metalness: 0.9, roughness: 0.3 });
   const B = 0.12;
   for (const [w, h, x, y] of [
@@ -352,6 +354,7 @@ const screenMat = new THREE.MeshBasicMaterial({ color: 0x101018, toneMapped: fal
     const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.04), bezelMat);
     m.position.set(x, y, WALL_Z + 0.02);
     scene.add(m);
+    screenBezels.push(m);
   }
   const hood = new THREE.Mesh(new THREE.BoxGeometry(SCREEN_W + 0.6, 0.4, HOOD_DEPTH), bezelMat);
   hood.position.set(0, HOOD_BOTTOM + 0.2, WALL_Z + HOOD_DEPTH / 2);
@@ -1066,9 +1069,13 @@ function toScreen(x: number, y: number, z: number): ScreenPoint {
   return { x: ((v.x + 1) / 2) * window.innerWidth, y: ((1 - v.y) / 2) * window.innerHeight };
 }
 
-/** スクリーンに映ったキャラの位置（画面上） */
+/** スクリーンに映ったキャラの位置（画面上）。スマホで帯を出しているときは、帯に映ったキャラの位置 */
 function charScreenPos(side: number): ScreenPoint {
   const { u, v } = screen.charUV(side);
+  if (screenDark) {
+    const k = (v * 512 - screen.viewTop) / (BAND_SRC_BOTTOM - screen.viewTop);
+    return { x: bandRect.left + u * bandRect.width, y: bandRect.top + k * bandRect.height };
+  }
   return toScreen((u - 0.5) * SCREEN_W, SCREEN_Y + (0.5 - v) * SCREEN_H, WALL_Z + 0.02);
 }
 
@@ -1241,13 +1248,13 @@ function onBonusWon(kind: BonusKind, p: { x: number; y: number; z: number }): vo
     }
     case "bag":
       f.hand += n;
-      screen.popText(side, `コイン +${n}`, "#ffe060");
+      screen.popText(side, `🪙+${n}`, "#ffe060");
       popPanel(side, "gain");
       showBonusToast(side, kind.name, `コイン ＋${n}`);
       break;
     case "shower":
       payoutLeft += n;
-      screen.popText(side, `台にコイン +${n}`, "#80d0ff");
+      screen.popText(side, `台🪙+${n}`, "#80d0ff");
       showBonusToast(side, kind.name, `台にコイン ＋${n}`);
       break;
     case "rush":
@@ -1330,6 +1337,7 @@ function useSkill(side: number): void {
       break;
     case "upperRain6":
       rushDrop += 6;
+      screen.popText(side, "🪙+6", "#ffd75a");
       break;
   }
 }
@@ -1470,8 +1478,93 @@ orderEl.className = "gameUi";
 document.body.appendChild(orderEl);
 const orderShown = [0, 0, 0, 0]; // アイコンの表示上の位置（0〜1。ゲージを追いかける）
 
+// ---------------------------------------------------------------
+// スマホの縦向き：奥のスクリーンは小さく映るので、同じ映像を、上の枠から台の奥の壁にかけて、帯として大きく写す。
+// 帯は奥のスクリーンの上に重ねる（重なった奥のスクリーンは、映像を消して暗くしておく）。
+// 帯の下に左右の投入機が見えるよう、台の映像（カメラの写す範囲）を少し下へずらす。台の操作は変わらない
+// ---------------------------------------------------------------
+const BAND_MIN_H = 64; // これより低い帯しか置けない画面では、帯を出さない
+const BAND_GAP = 4; // 帯と、上の枠・台とのすき間
+const BAND_BORDER = 3; // 帯の縁取りの太さ（style.css の #bScreenBand と合わせる）
+const BAND_SRC_BOTTOM = 500; // スクリーンの絵のうち、帯に写す部分の下端（足もとの少し下まで）
+const bandEl = document.createElement("canvas");
+bandEl.id = "bScreenBand";
+bandEl.className = "gameUi";
+document.body.appendChild(bandEl);
+const bandCtx = bandEl.getContext("2d")!;
+let bandOn = false; // 帯を出せる画面の形か（スマホの縦向きで、置く場所が足りるとき）
+let viewShift = 0; // 台の映像を下へずらす量（px）
+const bandRect = { left: 0, top: 0, width: 0, height: 0 }; // 帯の映像の部分の、画面上の位置と大きさ（縁取りの内側）
+let screenDark = false; // 奥のスクリーンの映像を消しているか（帯を重ねている間）
+const bandProbe = new THREE.Vector3();
+
+/** ずらしていないカメラで、台の上の点が画面のどの高さ（px）に映るか */
+function projectY(x: number, y: number, z: number): number {
+  bandProbe.set(x, y, z).project(camera);
+  return ((1 - bandProbe.y) / 2) * window.innerHeight;
+}
+
+/** 帯の位置と大きさ、台をずらす量を決める（画面の大きさが変わったときと、試合を始めるとき） */
+function layoutBand(): void {
+  bandOn = false;
+  viewShift = 0;
+  if (!screen || SIM || !usesTouchPad() || window.innerHeight <= window.innerWidth) return;
+  // ずらす前の台の映り方を測る（寄ったカメラやずらした分は外して測る）
+  camera.clearViewOffset();
+  camera.position.copy(CAM_POS);
+  camera.lookAt(CAM_TARGET);
+  camera.updateMatrixWorld();
+  // 帯の下端は、左右の投入機（腕の上端と、コインを入れる箱の上端）より上に収める
+  const launcherTop = Math.min(
+    projectY(TABLE_HALF_W + 0.75, CHUTE_TOP_Y + 1.3, LAUNCHER_PIVOT_Z),
+    projectY(TABLE_HALF_W - 0.55, CHUTE_TOP_Y + 1.1, LAUNCHER_PIVOT_Z),
+  );
+  const boardBottom = projectY(0, -0.6, FRONT_Z); // 台の手前の縁の下
+  const top = topEl.getBoundingClientRect().bottom + BAND_GAP;
+  const orderTop = orderEl.getBoundingClientRect().top;
+  const limit = (orderTop > 0 ? orderTop : window.innerHeight) - BAND_GAP; // 台の下端を、順番の線より上に収める
+  // 投入機より上と台の下の空きを合わせた分だけ、帯を高くできる（横幅いっぱいに写せる高さが上限）
+  const w = window.innerWidth - 16 - BAND_BORDER * 2;
+  const srcH = BAND_SRC_BOTTOM - screen.viewTop;
+  const h = Math.floor(Math.min((w * srcH) / 1024, launcherTop - top + (limit - boardBottom) - BAND_GAP - BAND_BORDER * 2));
+  if (h < BAND_MIN_H) return;
+  bandOn = true;
+  viewShift = Math.max(0, top + h + BAND_BORDER * 2 + BAND_GAP - launcherTop);
+  const bw = Math.round((h * 1024) / srcH);
+  bandRect.left = (window.innerWidth - bw) / 2;
+  bandRect.top = top + BAND_BORDER;
+  bandRect.width = bw;
+  bandRect.height = h;
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  bandEl.width = Math.round(bw * dpr);
+  bandEl.height = Math.round(h * dpr);
+  bandEl.style.top = `${top}px`;
+  bandEl.style.width = `${bw}px`;
+  bandEl.style.height = `${h}px`;
+}
+window.addEventListener("resize", () => layoutBand());
+
+/** 帯にスクリーンの映像を写す（毎フレーム）。スクリーンへ寄っている間と、試合の外では隠す */
+function updateBand(): void {
+  const show = bandOn && !!screen && koBlend < 0.05 && phase !== "select" && phase !== "bracket" && phase !== "over";
+  bandEl.classList.toggle("on", show);
+  // 帯を重ねている間は、奥のスクリーンを壁と同じ見た目にして（縁も隠す）、壁になじませる
+  // （帯の下からはみ出た部分に、同じ映像が二重に見えたり、黒い面が目立ったりしないように）。
+  // KO でスクリーンへ寄るときは、帯を隠して奥のスクリーンを大きく映す
+  if (screen && show !== screenDark) {
+    screenDark = show;
+    screenMesh.material = show ? frameMat : screenMat;
+    for (const m of screenBezels) m.visible = !show;
+  }
+  if (!show) return;
+  const top = screen.viewTop;
+  bandCtx.imageSmoothingEnabled = true;
+  bandCtx.drawImage(screen.canvas, 0, top, 1024, BAND_SRC_BOTTOM - top, 0, 0, bandEl.width, bandEl.height);
+}
+
 function buildOrderBar(): void {
-  // 線の上に味方、下に敵のアイコンを置く。ダブルスでは、2 人目（バディと敵の 2 人目）を線から遠い側に置く
+  // 線の上に味方、下に敵のアイコンを置く。ダブルスでも 1 段ずつにし、同じ側の 2 人は同じ段に並べる
+  // （素早さが違うので、たいていは少しずれて見分けられる。重なったときは 1P・番のキャラが手前）
   const icons = fighters.map((f) => `<div class="icon p${f.team} slot${f.idx >> 1} f${f.idx}"></div>`).join("");
   orderEl.innerHTML = `<div class="track"><div class="line"></div><div class="goal">TURN</div>${icons}</div>`;
   orderEl.classList.toggle("doubles", DOUBLES);
@@ -1536,7 +1629,7 @@ function showTurnBanner(): void {
   if (DOUBLES && side !== 0) name = teamOf(side) === 0 ? `バディ（${fighters[side].char.name}）` : `敵の${fighters[side].char.name}`;
   const who = `${name}のターン` + again + (gold ? "　★ゴールドラッシュ★" : "");
   screen.turn = turnNumber();
-  screen.message = `TURN ${turnNumber()}　${who}`;
+  // だれの番かは画面の帯（showBanner）で出すので、スクリーンには文字を出さない
   showBanner(`TURN ${turnNumber()}`, who, teamOf(side));
   playTurn();
 }
@@ -1568,7 +1661,7 @@ function startTurn(): void {
     const n = opps.reduce((s, f) => s + f.sideLost, 0);
     for (const f of opps) f.sideLost = 0;
     payoutLeft += n;
-    screen.popText(owner, `サイド落ち分 +${n}`, "#ffe060");
+    screen.popText(owner, `🪙+${n}`, "#ffe060");
     showToast(`${opps.map((f) => f.char.name).join("・")}のサイド落ち ${n} 枚が、スクリーンから降ってくる`);
   }
   turnWon = 0;
@@ -1610,7 +1703,7 @@ function endTurn(): void {
   nextHalf();
 }
 
-/** 次の手番へ（30 ターンを終えたら HP で判定する） */
+/** 次の手番へ（15 ターンを終えたら HP で判定する） */
 function nextHalf(): void {
   hideTurnResult();
   // 番を終えたキャラのゲージは、左端（0）から始める
@@ -1618,11 +1711,11 @@ function nextHalf(): void {
   prevOwner = owner;
   half++;
   for (let i = mods.length - 1; i >= 0; i--) if (mods[i].to < half) mods.splice(i, 1);
-  // 30 ターンを終えたかどうかは、次の番が決まったときに調べる（updatePhase の order）
+  // 15 ターンを終えたかどうかは、次の番が決まったときに調べる（updatePhase の order）
   startOrder();
 }
 
-/** 30 ターンを終えたとき：HP の多い方の勝ち（ダブルスでは 2 人の合計）。同じなら引き分け */
+/** 15 ターンを終えたとき：HP の多い方の勝ち（ダブルスでは 2 人の合計）。同じなら引き分け */
 function judgeByHp(): void {
   const hpOf = (team: TeamNo) => membersOf(team).reduce((s, i) => s + (fighters[i].down ? 0 : fighters[i].hp), 0);
   const a = hpOf(0);
@@ -1683,7 +1776,7 @@ function updatePhase(dt: number): void {
       }
       const next = stepOrder(dt * ORDER_RATE);
       if (next >= 0) {
-        // 次の番が 31 ターン目に入っていたら、30 ターンを終えたので HP で判定する
+        // 次の番が 16 ターン目に入っていたら、15 ターンを終えたので HP で判定する
         if (turnNumber() > MAX_TURNS) {
           judgeByHp();
           break;
@@ -1834,14 +1927,15 @@ function inputEnabled(): boolean {
   return phase !== "select" && phase !== "bracket" && phase !== "over" && !paused;
 }
 
+// スマホ・タブレットでは、台のタップ・なぞりでは操作せず、画面の「↑」「↓」「投入」ボタンで操作する（touchPad.ts）
 renderer.domElement.addEventListener("pointerdown", (ev) => {
   unlockAudio();
-  if (!inputEnabled()) return;
+  if (!inputEnabled() || !acceptsBoardPointer(ev)) return;
   aimByPointer(ev);
   requestDrop(0);
 });
 window.addEventListener("pointermove", (ev) => {
-  if (inputEnabled()) aimByPointer(ev);
+  if (inputEnabled() && acceptsBoardPointer(ev)) aimByPointer(ev);
 });
 
 const keys = new Set<string>();
@@ -1883,6 +1977,26 @@ window.addEventListener("keydown", (ev) => {
 });
 window.addEventListener("keyup", (ev) => keys.delete(ev.code));
 window.addEventListener("blur", () => keys.clear());
+// スマホ・タブレット用の「↑」「↓」「投入」ボタン（タッチ操作の端末だけに出す。PC では style.css で隠す）。
+// 試合の間だけ出す（キャラ選択・トーナメント表の間は隠す。updateTouchPad を参照）
+const touchPadEl = DEMO
+  ? null
+  : createTouchPad({
+      keys,
+      enabled: inputEnabled,
+      nudge: (dir) => {
+        if (launchers && !buddyUsingLauncher()) launchers[0].setAim(launchers[0].targetAim + dir * AIM_NUDGE);
+      },
+      drop: () => requestDrop(0),
+      onPress: unlockAudio,
+    });
+/** 操作ボタンの表示を、いまの段階に合わせる（毎フレーム） */
+function updateTouchPad(): void {
+  if (!touchPadEl) return;
+  touchPadEl.classList.toggle("hidden", phase === "select" || phase === "bracket" || phase === "over");
+  // 1P の番でないときは、押せないことがわかるよう暗くする
+  touchPadEl.classList.toggle("idle", !(phase === "turn" && owner === 0 && !paused));
+}
 // 画面のボタンにフォーカスを残さない（スペースキーで投入したときに、ボタンまで押されないように）
 document.addEventListener("pointerdown", (ev) => {
   if ((ev.target as Element | null)?.closest?.("button")) ev.preventDefault();
@@ -1921,6 +2035,10 @@ function updateCamera(dt: number): void {
   camera.position.lerpVectors(CAM_POS, koCamPos, k);
   camTarget.lerpVectors(CAM_TARGET, koCamTarget, k);
   camera.lookAt(camTarget);
+  // スマホの縦向きでは、帯を置く分だけ台を下へずらす（スクリーンへ寄るときは、ずらすのをやめて真ん中に映す）
+  const shift = viewShift * (1 - k);
+  if (shift > 0.5) camera.setViewOffset(window.innerWidth, window.innerHeight, 0, -shift, window.innerWidth, window.innerHeight);
+  else if (camera.view?.enabled) camera.clearViewOffset();
 }
 
 // ---------------------------------------------------------------
@@ -1930,6 +2048,8 @@ const topEl = document.createElement("div");
 topEl.id = "bTop";
 topEl.className = "gameUi";
 document.body.appendChild(topEl);
+// 上の枠の高さが変わったら、スマホの帯の位置も直す
+new ResizeObserver(() => layoutBand()).observe(topEl);
 // 時計の下の「投了」ボタン（中身は毎回書き換えるので、外側の枠で押されたことを受け取る）
 topEl.addEventListener("click", (ev) => {
   if (DEMO) return; // デモでは、投了や攻撃の相手の選択を受け付けない
@@ -2141,9 +2261,12 @@ function drawClock(): void {
   }
 }
 
-// 一時停止・音・メニューへのボタン（1P の枠の下に並べる）
+// 一時停止・音・メニューへのボタン（画面のいちばん下に並べる。いつも使うものではないので、上の段には置かない）。
+// 一時停止の幕（#pauseOverlay）より手前に出し、一時停止中でも「再開」を押せるようにする
 const controlsEl = document.createElement("div");
 controlsEl.id = "bControls";
+controlsEl.className = "gameUi";
+document.body.appendChild(controlsEl);
 const pauseBtn = document.createElement("button");
 controlsEl.appendChild(pauseBtn);
 const soundBtn = document.createElement("button");
@@ -2165,13 +2288,11 @@ function buildTop(): void {
     // ダブルスの敵の枠は、クリックで攻撃の相手に選べる
     const selectable = DOUBLES && team === 1 ? " selectable" : "";
     return (
-      `<div class="bPanel p${team} f${side}${selectable}" data-idx="${side}" ${selectable ? `title="クリックで攻撃の相手に選ぶ"` : ""}>` +
-      `<div class="turnTag">${team === 0 ? "▶" : "◀"}</div>` +
-      (selectable ? `<div class="targetTag">🎯 ねらう</div>` : "") +
+      `<div class="bPanel p${team} f${side}${selectable}" data-idx="${side}" ${selectable ? `title="${usesTouchPad() ? "タップ" : "クリック"}で攻撃の相手に選ぶ"` : ""}>` +
       `<div class="portrait"></div>` +
       `<div class="info">` +
       `<div class="name"><span class="who">${who}</span>${c.name}</div>` +
-      `<div class="hpbar"><div class="fill"></div><span class="num"></span></div>` +
+      `<div class="hpbar"><div class="fill"></div></div>` +
       `<div class="row"><span class="hand" title="手持ち">🪙 <b></b></span><span class="sp">SP</span></div>` +
       // SP のバー。スキルに必要な SP の位置に目印の線を引く
       `<div class="spbar" title="SP"><div class="fill"></div><i class="mark" style="${team === 0 ? "left" : "right"}:${(c.skill.cost / SP_MAX) * 100}%"></i></div>` +
@@ -2190,7 +2311,6 @@ function buildTop(): void {
     const c = f.char;
     topEl.querySelector(`.f${f.idx} .portrait`)!.appendChild(makePortrait(c.id, 2, "idle", f.team === 1, c.variant));
   }
-  topEl.querySelector(".bCol.left")!.appendChild(controlsEl);
   topEl.querySelector(".clockBox")!.appendChild(clockCanvas);
   clockState = "";
   topState = "";
@@ -2228,7 +2348,7 @@ function effectChips(side: number): string {
   const m = atkMul(side);
   if (m !== 1) chips.push(`<span class="chip up" title="攻撃">⚔×${m}</span>`);
   const lost = fighters[side].sideLost;
-  if (lost > 0) chips.push(`<span class="chip down">サイド落ち ${lost}（相手へ）</span>`);
+  if (lost > 0) chips.push(`<span class="chip down" title="サイドに落ちて相手のものになった枚数">サイド落ち ${lost}</span>`);
   const g = fighters[side].guard;
   if (g > 0) chips.push(`<span class="chip guard" title="ガード">🛡${Math.round(g * 100)}%</span>`);
   return chips.join("");
@@ -2264,7 +2384,8 @@ function updateUi(): void {
       const fill = p.querySelector<HTMLElement>(".hpbar .fill")!;
       fill.style.width = `${ratio * 100}%`;
       fill.className = `fill ${ratio > 0.5 ? "high" : ratio > 0.25 ? "mid" : "low"}`;
-      p.querySelector(".hpbar .num")!.textContent = `HP ${f.hp} / ${f.char.maxHp}`;
+      // HP はバーの長さと色で見せる（数値は、PC でバーにマウスを乗せたときだけ出す）
+      p.querySelector<HTMLElement>(".hpbar")!.title = `HP ${f.hp} / ${f.char.maxHp}`;
       const hand = shownHand(side);
       p.querySelector(".hand b")!.textContent = String(hand);
       p.querySelector(".hand")!.classList.toggle("few", hand <= 10);
@@ -2355,7 +2476,7 @@ soundBtn.addEventListener("click", () => {
 });
 const pauseOverlay = document.createElement("div");
 pauseOverlay.id = "pauseOverlay";
-pauseOverlay.innerHTML = `<div class="label">PAUSE</div><div class="hint">「再開」ボタンか P キーで続きから遊べます</div>`;
+pauseOverlay.innerHTML = `<div class="label">PAUSE</div><div class="hint">${usesTouchPad() ? "「再開」ボタンで続きから遊べます" : "「再開」ボタンか P キーで続きから遊べます"}</div>`;
 document.body.appendChild(pauseOverlay);
 function setPaused(p: boolean): void {
   paused = p;
@@ -2375,6 +2496,7 @@ pauseBtn.addEventListener("click", () => {
 
 // ---------------------------------------------------------------
 // トーナメント：8 キャラが出る（1P 以外の 7 名は、まれに色違いのシャドウと入れ替わる）。3 回勝ち抜けば優勝。
+// ダブルスは 8 組 16 名で、元の色 8 名とシャドウ 8 名が 1 名ずつ出る。どちらも、大会全体で同じキャラは出ない。
 // 左から 2 名ずつ A・B・C・D ブロック。並び（1P の位置も）は、最初の試合開始のときの抽選で決まる。
 // 試合は表の左から順に行う（1P の試合より左の試合は、1P の試合の前に結果を見せる）
 // ---------------------------------------------------------------
@@ -2423,14 +2545,15 @@ function createTournament(playerIds: CharId[]): void {
     // シングルス：1P のキャラと残りの 7 キャラの、合わせて 8 名が出る
     others = CHAR_IDS.filter((id) => id !== playerIds[0]).map((id) => [cpuChar(id)]);
   } else {
-    // ダブルス：1P の組と、CPU の 7 組が出る。CPU の組は、1P とバディ以外のキャラ（6 名）から
-    // 2 名ずつのちがう組み合わせを、くじで 7 つ選ぶ（同じキャラが別の組にいることもある）
-    const pool = CHAR_IDS.filter((id) => !playerIds.includes(id));
-    const pairs: [CharId, CharId][] = [];
-    for (let a = 0; a < pool.length; a++) for (let b = a + 1; b < pool.length; b++) pairs.push([pool[a], pool[b]]);
-    others = shuffle(pairs)
-      .slice(0, 7)
-      .map((pair) => shuffle([...pair]).map(cpuChar));
+    // ダブルス：1P の組と、CPU の 7 組（14 名）が出る。大会全体で同じキャラは 2 度出さない
+    // （イヌとシャドウイヌは別のキャラとして扱う）。キャラは 8 種類 × 元の色とシャドウの 16 名しかいないので、
+    // 1P とバディ以外の元の色 6 名と、シャドウ 8 名の 14 名がちょうど全員出て、組み合わせだけをくじで決める
+    const pool: CharDef[] = shuffle([
+      ...CHAR_IDS.filter((id) => !playerIds.includes(id)).map((id) => CHARS[id]),
+      ...CHAR_IDS.map(variantOf),
+    ]).slice(0, 14);
+    others = [];
+    for (let i = 0; i < pool.length; i += 2) others.push([pool[i], pool[i + 1]]);
   }
   const entrants = shuffle([mine, ...others]);
   const player = entrants.indexOf(mine);
@@ -2970,7 +3093,7 @@ function showVsIntro(me: Entry, opp: Entry, done: () => void): void {
   el.innerHTML =
     `<div class="vsRound">${ROUND_NAMES[tour.round]}</div>` +
     `<div class="vsRow">${side(me, DOUBLES ? "1P ＆ バディ" : "1P", 0)}<div class="vsMark">VS</div>${side(opp, "CPU", 1)}</div>` +
-    `<div class="vsHint">クリックで始める</div>`;
+    `<div class="vsHint">${usesTouchPad() ? "タップ" : "クリック"}で始める</div>`;
   // ダブルスは 2 人を並べる（少し小さく）
   const scale = DOUBLES ? 3 : 4;
   for (const c of me) el.querySelector(".s0 .vsFace")!.appendChild(makePortrait(c.id, scale, "idle", false, c.variant));
@@ -3255,14 +3378,20 @@ function startMatch(cpu: Entry, me: Entry = tour.entrants[tour.player]): void {
   screenMat.map = screen.texture;
   screenMat.color.set(0xffffff);
   screenMat.needsUpdate = true;
+  screenDark = false;
+  screenMesh.material = screenMat;
+  for (const m of screenBezels) m.visible = true;
+  // 帯を出すかどうかは、次のフレームの updateBand で決め直す
   buildTop();
   buildBottom();
   prevOwner = -1;
   buildOrderBar();
   document.body.classList.remove("titleMode");
+  layoutBand();
   phase = "intro";
   phaseTime = 0;
-  screen.message = "BATTLE START!";
+  // 試合の始まりは、スクリーンでは「VS」だけを見せる（文字を減らす）
+  screen.message = "";
   showBanner(ROUND_NAMES[tour.round], `${entryName(me)} VS ${entryName(cpu)}`, 0);
   playFanfare();
   last = performance.now();
@@ -3365,7 +3494,9 @@ function stepRushDrop(): void {
   const pos = {
     // サイドの落とし口より内側に降らせる（ボーナスでサイド落ちの損をしないように）
     x: (Math.random() * 2 - 1) * (TABLE_HALF_W - SIDE_GAP_W - COIN_R - 0.3),
-    y: PUSHER_TOP + 1.2,
+    // スクリーンの前の高いところから降らせて、降ってくるのが見えるようにする
+    // （低いところから一瞬で出すと、上の段のコインにまぎれて、降ったことに気づきにくい）
+    y: PUSHER_TOP + 2.2,
     z: WALL_Z + COIN_R + 0.1 + Math.random() * Math.max(0.1, front - WALL_Z - COIN_R * 2 - 0.3),
   };
   const rot = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.random() * 0.4, Math.random() * Math.PI * 2, 0));
@@ -3373,7 +3504,7 @@ function stepRushDrop(): void {
   if (body) {
     turnCoins.push(body);
     rushDrop--;
-    rushDropTimer = 0.05;
+    rushDropTimer = 0.12;
   }
 }
 
@@ -3561,7 +3692,7 @@ interface SimResult {
   a: CharId; // 左（1P の側）のキャラ
   b: CharId; // 右（CPU の側）のキャラ
   winner: "a" | "b" | "draw";
-  how: "ko" | "empty" | "judge" | "timeout"; // 決まり手（K.O.・手持ち 0 枚・30 ターンの判定・時間の打ち切り）
+  how: "ko" | "empty" | "judge" | "timeout"; // 決まり手（K.O.・手持ち 0 枚・15 ターンの判定・時間の打ち切り）
   turns: number; // 終わったときのターン数
   hp: number[]; // 終わったときの HP（[左, 右]）
   hand: number[]; // 終わったときの手持ち
@@ -3778,6 +3909,8 @@ function frame(now: number): void {
     updateUi();
     updateOrderBar(dt);
   }
+  updateTouchPad();
+  updateBand();
   gainTrails.update(animDt);
   renderer.render(scene, camera);
   requestAnimationFrame(frame);

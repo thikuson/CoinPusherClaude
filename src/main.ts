@@ -18,6 +18,7 @@ import { createCoinMaterials } from "./coinTexture";
 import { PAYOUTS, STOCK_MAX, SYMBOL_NAMES, SlotScreen } from "./slot";
 import { JackpotBowl, type Pocket } from "./jackpot";
 import { GainTrails, type ScreenPoint } from "./gainTrails";
+import { acceptsBoardPointer, createTouchPad, usesTouchPad } from "./touchPad";
 
 // 動作モード（URL の末尾で切り替える）
 //   ?debug：数字キーで効果をすぐに起こす（1：777、2：ゴールドラッシュ、3：ビッグウェーブ、4：ゴッド・ストーム）
@@ -1666,27 +1667,20 @@ function aimByPointer(ev: PointerEvent): void {
   setLauncherAim(Math.atan2(-dz, Math.max(dx, 0.01)));
 }
 
-// レール固定（スマホ・タブレットのタッチ操作だけ）：ON の間は、指の位置で投入機の向きを変えない
-// （タップは投入だけ）。画面をなぞったときにレールが動いてしまうのを防ぐため。
-// PC のマウス操作では、指した点へ向けるのが操作そのものなので固定しない（ボタンも出さない。style.css を参照）。
-// この端末のブラウザーに覚えておく
-const RAIL_LOCK_KEY = "coinPusherClaude.railLock.v1";
-let railLocked = localStorage.getItem(RAIL_LOCK_KEY) === "1";
-
-/** この操作で投入機の向きを変えてよいか（タッチ操作でレール固定が ON のときは変えない） */
-function canAimBy(ev: PointerEvent): boolean {
-  return !(railLocked && ev.pointerType === "touch");
+/** いま投入機を操作できるか（デモモード・タイトル画面・一時停止中・コンティニューの確認中とゲームオーバーの後はできない） */
+function canOperate(): boolean {
+  return !DEMO_MODE && gameStarted && !paused && !halted;
 }
 
+// スマホ・タブレットでは、台のタップ・なぞりでは操作せず、画面の「↑」「↓」「投入」ボタンで操作する（touchPad.ts）
 renderer.domElement.addEventListener("pointerdown", (ev) => {
   unlockAudio();
-  // デモモード・タイトル画面・一時停止中・コンティニューの確認中とゲームオーバーの後は操作を受け付けない
-  if (DEMO_MODE || !gameStarted || paused || halted) return;
-  if (canAimBy(ev)) aimByPointer(ev);
+  if (!canOperate() || !acceptsBoardPointer(ev)) return;
+  aimByPointer(ev);
   launcher.drop();
 });
 window.addEventListener("pointermove", (ev) => {
-  if (!DEMO_MODE && gameStarted && !paused && !halted && canAimBy(ev)) aimByPointer(ev);
+  if (canOperate() && acceptsBoardPointer(ev)) aimByPointer(ev);
 });
 
 // ---------------------------------------------------------------
@@ -2478,26 +2472,16 @@ function updateSweepButton(): void {
     `<span class="count key">G キー</span>`;
 }
 
-// レール固定のボタン（目押しのボタンの上。押すたびに ON / OFF が切り替わる）。
-// タッチ操作の端末だけに出す（PC では style.css で隠す）
-const lockBtn = document.createElement("button");
-lockBtn.id = "lockBtn";
-lockBtn.className = "gameUi";
-if (!DEMO_MODE) document.body.appendChild(lockBtn);
-/** レール固定のボタンの表示を、いまの状態に合わせる */
-function updateLockButton(): void {
-  lockBtn.classList.toggle("on", railLocked);
-  lockBtn.innerHTML =
-    `<span class="title">レール固定 ${railLocked ? "ON" : "OFF"}</span>` +
-    `<span class="sub">${railLocked ? "向きは変わりません" : "指した方へ向きます"}</span>`;
+// スマホ・タブレット用の「↑」「↓」「投入」ボタン（タッチ操作の端末だけに出す。PC では style.css で隠す）
+if (!DEMO_MODE) {
+  createTouchPad({
+    keys,
+    enabled: canOperate,
+    nudge: (dir) => setLauncherAim(launcherTargetAim + dir * AIM_NUDGE),
+    drop: () => launcher.drop(),
+    onPress: unlockAudio,
+  });
 }
-updateLockButton();
-lockBtn.addEventListener("click", () => {
-  unlockAudio();
-  railLocked = !railLocked;
-  localStorage.setItem(RAIL_LOCK_KEY, railLocked ? "1" : "0");
-  updateLockButton();
-});
 
 // 左上の「手持ち」の枠：いまコインを投入できる（手持ちが 1 枚以上ある）ときは黄色、0 枚のときは灰色にする
 const creditItem = creditEl.closest(".item")!;
@@ -2927,7 +2911,7 @@ pauseBtn.id = "pauseBtn";
 controlsEl.appendChild(pauseBtn);
 const pauseOverlay = document.createElement("div");
 pauseOverlay.id = "pauseOverlay";
-pauseOverlay.innerHTML = `<div class="label">PAUSE</div><div class="hint">「再開」ボタンか P キーで続きから遊べます</div>`;
+pauseOverlay.innerHTML = `<div class="label">PAUSE</div><div class="hint">${usesTouchPad() ? "「再開」ボタンで続きから遊べます" : "「再開」ボタンか P キーで続きから遊べます"}</div>`;
 document.body.appendChild(pauseOverlay);
 
 function setPaused(p: boolean): void {

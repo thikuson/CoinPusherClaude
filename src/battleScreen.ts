@@ -13,13 +13,15 @@ import { type CharDef, type CharId, type Pose, getSprite, SPRITE_W, SPRITE_H } f
 
 const W = 1024;
 const H = 512;
-const BASE_SCALE = 6.5; // シングルスのキャラの大きさ（ドット絵の拡大率）
+const BASE_SCALE = 6.5; // 動きの幅や光の大きさの基準の拡大率（キャラの実際の大きさは、立ち位置の scale で決める）
 const STOP_DIST = 294; // 攻撃で飛び出したときに、相手の手前で止まる距離（拡大率 BASE_SCALE のとき）
 const KO_SLOW_TIME = 2.4; // KO のスローモーションの長さ（実際の秒数）
 const KO_SLOW_RATE = 0.2; // スローモーションの速さ（ふだんの何倍か）
 const KO_TEXT_FADE = [0.6, 0.9];
 const FINISHER_HOLD = 0.5; // とどめの攻撃で、カメラがスクリーンへ寄りきるまで待つ秒数（実際の秒数）
 const FINISHER_RATE = 0.45; // とどめの攻撃の、当たるまでの動きの速さ（ふだんの何倍か。当たったあとは KO のスローモーション）
+const SWAP_DELAY = 1.1; // 手前のキャラが倒れてから、前後を入れ替え始めるまでの時間（KO からの時間）
+const SWAP_TIME = 0.7; // 前後を入れ替える動きの長さ
 const FINISHER_DURATION = 0.6; // とどめの攻撃の長さ（ほかの攻撃が控えていても縮めない） // ダブルスで 1 人目が倒れたときの「K.O.」を消し始める時間と、消し終える時間（KO からの時間）
 
 /** キャラの立ち位置（x：体の中心、feet：足もとの y、scale：ドット絵の拡大率） */
@@ -28,17 +30,18 @@ interface Spot {
   feet: number;
   scale: number;
 }
+// スクリーンの上には文字を出さなくなったので、空いた上の方まで使って、キャラを以前の約 1.25 倍に描く
 // シングルス：左右に 1 人ずつ
 const SINGLE_SPOTS: Spot[] = [
-  { x: 250, feet: 478, scale: BASE_SCALE },
-  { x: 774, feet: 478, scale: BASE_SCALE },
+  { x: 250, feet: 482, scale: 8.2 },
+  { x: 774, feet: 482, scale: 8.2 },
 ];
 // ダブルス：1 人目を手前の内側、2 人目を斜め後ろ（外側・少し奥）に立たせる。奥の 2 人は少し小さく描く
 const DOUBLE_SPOTS: Spot[] = [
-  { x: 340, feet: 486, scale: 5.2 },
-  { x: 684, feet: 486, scale: 5.2 },
-  { x: 150, feet: 420, scale: 4.6 },
-  { x: 874, feet: 420, scale: 4.6 },
+  { x: 350, feet: 490, scale: 6.5 },
+  { x: 674, feet: 490, scale: 6.5 },
+  { x: 140, feet: 418, scale: 5.7 },
+  { x: 884, feet: 418, scale: 5.7 },
 ];
 
 /** 攻撃の動き（体当たり・パンチ・キック） */
@@ -121,7 +124,14 @@ const landCache = new Map<string, number>();
  * 回すと、ドット絵の左の端が下になる（左のチームは左に回し、右のチームは左右を反転してから右に回すため）。
  */
 function landOffset(id: CharId, variant: boolean, scale: number): number {
-  const key = `${id}:${variant}:${scale}`;
+  // 下げる量は拡大率に比例するので、拡大率 1 のときの量を覚えておいて掛ける
+  // （ダブルスで前後を入れ替えるときは、拡大率が少しずつ変わるため）
+  return landOffset1(id, variant) * scale;
+}
+
+function landOffset1(id: CharId, variant: boolean): number {
+  const key = `${id}:${variant}`;
+  const scale = 1;
   let v = landCache.get(key);
   if (v === undefined) {
     const sp = getSprite(id, "lose", variant);
@@ -145,7 +155,8 @@ function teamOf(i: number): 0 | 1 {
 
 export class BattleScreen {
   readonly texture: THREE.CanvasTexture;
-  private readonly canvas = document.createElement("canvas");
+  /** 描いているキャンバス（スマホでは、画面の帯にも同じ映像を写す） */
+  readonly canvas = document.createElement("canvas");
   private readonly g: CanvasRenderingContext2D;
   private readonly n: number; // キャラの人数（2 か 4）
   private readonly doubles: boolean;
@@ -182,6 +193,8 @@ export class BattleScreen {
   private lastKo = -1; // 最後に倒れたキャラ（「K.O.」の文字を出す）
   private finalKo = false; // 勝負が決まる KO があったか（そのあとの攻撃は演出しない）
   private slowLeft = 0; // スローモーションの残り時間（実際の秒数）
+  // ダブルスで手前のキャラが倒れ、後ろのキャラが残っているときに、前後の立ち位置を入れ替える進み具合（チームごとに 0〜1）
+  private readonly swap = [0, 0];
   /** とどめの攻撃が動き出す前に呼ぶ（battle.ts で、カメラをスクリーンへ寄せ始める） */
   onFinisher: ((target: number) => void) | null = null;
 
@@ -211,20 +224,52 @@ export class BattleScreen {
     this.lastMotion = chars.map(() => null);
   }
 
+  /** HP のバーより下の、キャラを映す部分の上端の y（スマホの帯には、ここから下を写す） */
+  get viewTop(): number {
+    return this.doubles ? 68 : 54;
+  }
+
+  /** 前後を入れ替える動きの進み具合（0〜1。ゆっくり動き出して、ゆっくり止まる） */
+  private swapEase(i: number): number {
+    const p = this.doubles ? this.swap[teamOf(i)] : 0;
+    return p * p * (3 - 2 * p);
+  }
+
+  /**
+   * キャラのいまの立ち位置。ダブルスで前後を入れ替えている間は、自分の位置から相手の位置へ少しずつ移す
+   * （奥へ下がるほど小さく描く）
+   */
+  private spot(i: number): Spot {
+    const home = this.spots[i];
+    const p = this.swapEase(i);
+    if (p <= 0) return home;
+    const other = this.spots[i < 2 ? i + 2 : i - 2];
+    return {
+      x: home.x + (other.x - home.x) * p,
+      feet: home.feet + (other.feet - home.feet) * p,
+      scale: home.scale + (other.scale - home.scale) * p,
+    };
+  }
+
+  /** いま奥に立っているか（入れ替えが半分を過ぎたら、立ち位置が逆になったとみなす） */
+  private isBack(i: number): boolean {
+    return this.doubles && (i >= 2) !== this.swapEase(i) >= 0.5;
+  }
+
   /** キャラの絵の高さ */
   private heightOf(i: number): number {
-    return SPRITE_H * this.spots[i].scale;
+    return SPRITE_H * this.spot(i).scale;
   }
 
   /** お知らせの文字の y（頭の上。奥のキャラは、手前のキャラの文字と重ならないよう、さらに上） */
   private infoY(i: number): number {
-    const s = this.spots[i];
-    return s.feet - this.heightOf(i) - (this.doubles && i >= 2 ? 62 : 32);
+    const s = this.spot(i);
+    return s.feet - this.heightOf(i) - (this.isBack(i) ? 62 : 32);
   }
 
   /** ダメージの数字の y（体の真ん中あたり） */
   private dmgY(i: number): number {
-    return this.spots[i].feet - this.heightOf(i) * 0.55;
+    return this.spot(i).feet - this.heightOf(i) * 0.55;
   }
 
   /** HP を設定する（表示はなめらかに追いかける） */
@@ -278,7 +323,7 @@ export class BattleScreen {
 
   /** 攻撃を受けたキャラから、コインがこぼれ落ちる（「コイン −○」と出し、コインが床の下へ落ちていく） */
   spill(side: number, n: number): void {
-    const s = this.spots[side];
+    const s = this.spot(side);
     const x0 = s.x;
     const y0 = s.feet - this.heightOf(side) / 2;
     const away = teamOf(side) === 0 ? -1 : 1; // 攻撃してきた相手と反対の方へ飛ぶ
@@ -308,7 +353,7 @@ export class BattleScreen {
   /** キャラの上に文字を浮かべる（回復の数字など） */
   popText(side: number, text: string, color: string, size = INFO_SIZE): void {
     const sz = Math.max(this.infoSize - 6, Math.min(size, this.infoSize));
-    this.pushFloat(`info${side}`, this.spots[side].x, this.infoY(side), text, color, sz, true, 1.5, INFO_MAX);
+    this.pushFloat(`info${side}`, this.spot(side).x, this.infoY(side), text, color, sz, true, 1.5, INFO_MAX);
   }
 
   /**
@@ -342,7 +387,7 @@ export class BattleScreen {
 
   /** キャラの体の中心の、スクリーン上の位置（0〜1。光の軌跡の目的地に使う） */
   charUV(side: number): { u: number; v: number } {
-    const s = this.spots[side];
+    const s = this.spot(side);
     return { u: s.x / W, v: (s.feet - this.heightOf(side) / 2) / H };
   }
 
@@ -365,7 +410,7 @@ export class BattleScreen {
     const a = this.attacks[0];
     if (a && a.plan && a.plan.target === side) {
       a.finisher = true;
-      this.impacts.push({ x: this.spots[side].x, y: this.spots[side].feet - 200 * (this.spots[side].scale / BASE_SCALE), big: true, time: 0 });
+      this.impacts.push({ x: this.spot(side).x, y: this.spot(side).feet - 200 * (this.spot(side).scale / BASE_SCALE), big: true, time: 0 });
     }
   }
 
@@ -383,6 +428,14 @@ export class BattleScreen {
     const dt = this.slowLeft > 0 ? realDt * KO_SLOW_RATE : realDt;
     this.slowLeft = Math.max(0, this.slowLeft - realDt);
     for (let i = 0; i < this.n; i++) if (this.koTime[i] >= 0) this.koTime[i] += dt;
+    // ダブルスで手前のキャラが倒れ、後ろのキャラが残っていたら、倒れ終わったあとで前後を入れ替える
+    // （後ろのキャラが前へ出て、倒れたキャラは奥へ下がる。いったん始めたら最後まで動かす）
+    if (this.doubles) {
+      for (const t of [0, 1]) {
+        const start = this.koTime[t] >= SWAP_DELAY && this.koTime[t + 2] < 0;
+        if (this.swap[t] > 0 || start) this.swap[t] = Math.min(1, this.swap[t] + dt / SWAP_TIME);
+      }
+    }
     this.time += dt;
     for (let i = 0; i < this.n; i++) {
       // 表示する HP を目標へ近づける。白いバーは少し遅れて追いかける
@@ -426,7 +479,7 @@ export class BattleScreen {
       if (!a.hit && a.time >= a.duration * 0.5) {
         a.hit = true;
         const def = p.target;
-        const ds = this.spots[def];
+        const ds = this.spot(def);
         const k = ds.scale / BASE_SCALE;
         if (p.miss) {
           this.dodge[def] = 0.45;
@@ -516,7 +569,7 @@ export class BattleScreen {
 
     // ターンのキャラの足もとを光らせる
     if (this.owner >= 0 && this.result < 0) {
-      const s = this.spots[this.owner];
+      const s = this.spot(this.owner);
       const k = s.scale / BASE_SCALE;
       const r = g.createRadialGradient(s.x, s.feet, 10, s.x, s.feet, 170 * k);
       const a = 0.45 + 0.2 * Math.sin(this.time * 6);
@@ -526,12 +579,15 @@ export class BattleScreen {
       g.fillRect(s.x - 180 * k, s.feet - 80 * k, 360 * k, 120 * k);
     }
 
-    // キャラ：奥のキャラから描き、攻撃しているキャラはいちばん手前に描く（相手へ向かって飛び出すため）
+    // キャラ：奥のキャラから描く。攻撃しているキャラは、飛び出す動きに合わせて奥行きも相手の方へ移す。
+    // ダブルスで後ろのキャラが攻撃するときは、手前のキャラの後ろを通り、当たる瞬間は相手より手前に描く
     const attacker = this.attacks[0]?.plan ? this.attacks[0].attacker : -1;
     const order = this.chars.map((_, i) => i).sort((a, b) => {
+      const d = this.drawDepth(a) - this.drawDepth(b);
+      if (d !== 0) return d;
       if (a === attacker) return 1;
       if (b === attacker) return -1;
-      return this.spots[a].feet - this.spots[b].feet;
+      return 0;
     });
     for (const i of order) this.drawChar(i);
     this.drawTargetMark();
@@ -541,12 +597,9 @@ export class BattleScreen {
     // HP のバーと名前
     for (let i = 0; i < this.n; i++) this.drawHpBar(i);
 
-    // 真ん中：ターン数と VS
+    // 真ん中：VS（ターン数は画面上の時計の横に出すので、スクリーンには出さない）
     g.textAlign = "center";
     g.textBaseline = "middle";
-    g.font = "900 34px Arial Black, Arial, sans-serif";
-    g.fillStyle = "#ffffff";
-    g.fillText(`TURN ${Math.min(this.turn, this.maxTurn)} / ${this.maxTurn}`, W / 2, 46);
     g.font = "900 80px Arial Black, Arial, sans-serif";
     g.fillStyle = "rgba(255, 210, 80, 0.9)";
     g.strokeStyle = "#3a1000";
@@ -610,7 +663,7 @@ export class BattleScreen {
     const i = this.targetMark;
     if (i < 0 || i >= this.n || this.koTime[i] >= 0 || this.result >= 0) return;
     const g = this.g;
-    const s = this.spots[i];
+    const s = this.spot(i);
     const y = s.feet - this.heightOf(i) - 10 + Math.sin(this.time * 6) * 5;
     g.save();
     g.fillStyle = "#ff3040";
@@ -704,10 +757,20 @@ export class BattleScreen {
     g.restore();
   }
 
+  /** 重ねて描く順番を決める奥行き（大きいほど手前）。攻撃中のキャラは、相手の奥行きへ近づいていく */
+  private drawDepth(i: number): number {
+    const spot = this.spot(i);
+    const a = this.attacks[0];
+    if (!a || !a.plan || a.attacker !== i || a.duration <= 0 || this.koTime[i] >= 0) return spot.feet;
+    const ts = this.spot(a.plan.target);
+    const s = Math.sin(Math.PI * Math.min(1, a.time / a.duration));
+    return spot.feet + (ts.feet - spot.feet) * s;
+  }
+
   private drawChar(i: number): void {
     const g = this.g;
     const c = this.chars[i];
-    const spot = this.spots[i];
+    const spot = this.spot(i);
     const team = teamOf(i);
     const dir = team === 0 ? 1 : -1; // 相手のいる向き
     const k = spot.scale / BASE_SCALE; // シングルスの大きさに対する比（動きの幅もこれに合わせる）
@@ -723,7 +786,8 @@ export class BattleScreen {
       // 横に倒すと体の中心が床から浮くので、ドット絵の下になる側の端が床に着く高さまで下げる
       const t = Math.min(1, ko / 0.55);
       const lie = landOffset(c.id, c.variant, spot.scale);
-      x -= dir * 170 * k * t;
+      // ダブルスで前後を入れ替えるときは、吹き飛んだ分を少しずつ戻して、奥の立ち位置にきちんと横たわらせる
+      x -= dir * 170 * k * t * (1 - this.swapEase(i));
       y += lie * t - 160 * k * Math.sin(Math.PI * t);
       // 1 回転と 1/4 回って、横向きで止まる
       spin = -dir * t * Math.PI * 2.5;
@@ -736,7 +800,7 @@ export class BattleScreen {
       }
     } else if (a && a.plan && a.attacker === i && a.duration > 0) {
       // 狙った相手の手前まで、相手の方（ダブルスでは斜めにも）へ飛び出す
-      const ts = this.spots[a.plan.target];
+      const ts = this.spot(a.plan.target);
       const dx = ts.x - spot.x;
       const stop = STOP_DIST * ((spot.scale + ts.scale) / 2 / BASE_SCALE);
       const reach = Math.abs(dx) > stop ? (Math.abs(dx) - stop) / Math.abs(dx) : 0;
@@ -748,7 +812,7 @@ export class BattleScreen {
       if (a.finisher && a.hit) {
         // とどめ：アッパーで突き上げながら跳び上がり、元の位置へ戻る
         x += lx * s;
-        y -= 110 * k * s;
+        y -= 90 * k * s; // キャラを大きく描くので、跳び上がっても頭がスクリーンの上にはみ出ない高さにする
         pose = "upper";
       } else if (a.motion === "punch") {
         x += lx * 0.95 * s;
@@ -780,6 +844,9 @@ export class BattleScreen {
       // ふだんは小さく上下に揺れる
       y += Math.round(Math.sin(this.time * 3 + i * 1.7) * 3);
     }
+    // 前後を入れ替えて前へ出るキャラは、小さく跳ねながら移る
+    const sw = this.doubles ? this.swap[team] : 0;
+    if (ko < 0 && sw > 0 && sw < 1) y -= Math.sin(Math.PI * sw) * 30 * k;
     // 勝負がついても、攻撃の途中は動きを続ける。喜ぶ・うなだれるのは「YOU WIN」などが出てから
     const attacking = a && a.attacker === i;
     if (this.result >= 0 && ko < 0 && !attacking) {
@@ -885,27 +952,20 @@ export class BattleScreen {
 
   private drawHpBar(i: number): void {
     const g = this.g;
-    const c = this.chars[i];
     const team = teamOf(i);
-    // シングルスは 1 本ずつ大きく。ダブルスは、チームごとに 2 本を上下に並べる（上が 1 人目、下が 2 人目）
+    // シングルスは 1 本ずつ。ダブルスは、チームごとに 2 本を上下に並べる（上が 1 人目、下が 2 人目）。
+    // 名前と HP の数値は画面上のキャラの枠に出ているので、スクリーンにはバーだけを出す（文字を減らして見やすくする）
     const row = i >> 1;
     const barW = this.doubles ? 310 : 380;
-    const barH = this.doubles ? 20 : 30;
-    const nameY = this.doubles ? 24 + row * 62 : 40;
-    const y0 = this.doubles ? 40 + row * 62 : 70;
+    const barH = this.doubles ? 16 : 24;
+    const y0 = this.doubles ? 16 + row * 28 : 20;
     const x0 = team === 0 ? (this.doubles ? 20 : 30) : W - (this.doubles ? 20 : 30) - barW;
     const down = this.koTime[i] >= 0;
     g.save();
     if (down) g.globalAlpha = 0.5;
-    // 名前（左は 1P とバディ、右は CPU）
-    g.textBaseline = "middle";
-    g.font = `bold ${this.doubles ? 22 : 30}px sans-serif`;
-    g.textAlign = team === 0 ? "left" : "right";
+    // 枠（左は 1P とバディで金色、右は CPU で水色の縁取り）
     g.fillStyle = team === 0 ? "#ffd75a" : "#7fdcff";
-    const who = i === 0 ? "1P" : team === 0 ? "バディ" : "CPU";
-    const label = `${who}  ${c.name}${down ? "  DOWN" : ""}`;
-    g.fillText(label, team === 0 ? x0 : x0 + barW, nameY);
-    // 枠
+    g.fillRect(x0 - 6, y0 - 6, barW + 12, barH + 12);
     g.fillStyle = "#200818";
     g.fillRect(x0 - 4, y0 - 4, barW + 8, barH + 8);
     g.fillStyle = "#401828";
@@ -926,16 +986,6 @@ export class BattleScreen {
     grad.addColorStop(0, color[0]);
     grad.addColorStop(1, color[1]);
     fill(hpW, grad);
-    // 数字
-    g.font = `bold ${this.doubles ? 17 : 24}px sans-serif`;
-    g.textAlign = team === 0 ? "right" : "left";
-    g.fillStyle = "#ffffff";
-    g.strokeStyle = "#000000";
-    g.lineWidth = 4;
-    const t = `${Math.max(0, Math.round(this.hpTarget[i]))} / ${max}`;
-    const tx = team === 0 ? x0 + barW - 8 : x0 + 8;
-    g.strokeText(t, tx, y0 + barH / 2 + 1);
-    g.fillText(t, tx, y0 + barH / 2 + 1);
     g.restore();
   }
 

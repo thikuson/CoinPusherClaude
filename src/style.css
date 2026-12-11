@@ -785,51 +785,68 @@ body.paused *::after {
   background: linear-gradient(#5a5a70, #33334a);
 }
 
-/* レール固定のボタン（目押しのボタンの上）。OFF は灰色、ON は緑色 */
-#lockBtn {
+/* スマホ・タブレット用の操作ボタン「↑」「↓」「投入」（touchPad.ts）。
+   タッチ操作の端末だけに出す（下の @media を参照）。PC では目押しのボタンの上の位置 */
+#touchPad {
   position: fixed;
   right: 16px;
   bottom: 206px;
   width: 170px;
   height: 56px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
+  display: none;
+  gap: 6px;
+  z-index: 6;
+  /* 長押ししても、文字の選択や拡大が起きないようにする */
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: none;
+}
+
+#touchPad button {
   border-radius: 12px;
-  border: 2px solid #c0c0d0;
-  background: linear-gradient(#5a5a70, #33334a);
   color: #fff;
   font-family: inherit;
-  white-space: nowrap;
+  font-weight: 900;
+  touch-action: none;
   cursor: pointer;
-  z-index: 6;
 }
 
-#lockBtn.on {
-  border-color: #80ff90;
-  background: linear-gradient(#2c9a48, #17602a);
-  box-shadow: 0 0 12px rgba(100, 255, 140, 0.45);
+#touchPad .turn {
+  flex: 0 0 52px;
+  border: 2px solid #c0c0d0;
+  background: linear-gradient(#5a5a70, #33334a);
+  font-size: 24px;
 }
 
-#lockBtn:hover {
-  filter: brightness(1.15);
+#touchPad .turn.held {
+  border-color: #ffffff;
+  background: linear-gradient(#7a7a96, #4a4a66);
 }
 
-#lockBtn:active {
-  transform: scale(0.96);
+#touchPad .drop {
+  flex: 1;
+  border: 2px solid #ffe08a;
+  background: linear-gradient(#f0b030, #b06010);
+  font-size: 20px;
+  letter-spacing: 0.1em;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+  box-shadow: 0 0 12px rgba(255, 190, 60, 0.5);
 }
 
-#lockBtn .title {
-  font-size: 16px;
-  font-weight: bold;
-  letter-spacing: 0.04em;
+#touchPad button:active {
+  transform: scale(0.94);
+  filter: brightness(1.2);
 }
 
-#lockBtn .sub {
-  font-size: 11px;
-  opacity: 0.85;
+/* バトルモードで、1P の番ではないとき（押しても何も起きない） */
+#touchPad.idle button {
+  opacity: 0.45;
+  box-shadow: none;
+}
+
+#touchPad.hidden {
+  display: none !important;
 }
 
 /* 左上の「手持ち」の枠：投入できる（1 枚以上ある）ときは黄色、0 枚のときは灰色 */
@@ -854,26 +871,22 @@ button {
   touch-action: manipulation;
 }
 
-/* マウスを主に使う端末（PC）では、レール固定のボタンを出さない
-   （固定が効くのはタッチ操作だけ。main.ts の canAimBy を参照） */
-@media (hover: hover) and (pointer: fine) {
-  #lockBtn {
-    display: none;
-  }
-}
-
-/* タッチ操作の端末（スマホ・タブレット）では、キーボードの案内を出さない */
+/* タッチ操作の端末（スマホ・タブレット）では、キーボードの案内を出さず、操作ボタンを出す
+   （条件は touchPad.ts の usesTouchPad と同じ） */
 @media (hover: none) and (pointer: coarse) {
   .key {
     display: none;
+  }
+  #touchPad {
+    display: flex;
   }
 }
 
 /* ---------------------------------------------------------------
    狭い画面（スマホ）向けの配置
-   ・縦向き（幅 600px 以下）：上に枚数、下に 2 段のボタン。台は中央に収まるよう
+   ・縦向き（幅 600px 以下）：上に枚数、下に 3 段のボタン（タッチ操作の端末でないときは 2 段）。台は中央に収まるよう
      カメラの画角を広げてある（main.ts の fitCamera）
-   ・横向き（高さ 500px 以下）：台の左に枚数と操作ボタン、右にレール固定などのボタン
+   ・横向き（高さ 500px 以下）：台の左に枚数と保存などのボタン、右に操作ボタン（↑・↓・投入）などのボタン
    どちらも、右上の一覧はふだん「LEVEL」の行だけにし、押すと開く
    --------------------------------------------------------------- */
 @media (max-width: 600px), (max-height: 500px) {
@@ -971,18 +984,6 @@ button {
   #manualBtn .sub {
     font-size: 10px;
   }
-  #lockBtn {
-    width: 112px;
-    height: 72px;
-    padding: 6px 4px;
-  }
-  #lockBtn .title {
-    font-size: 14px;
-    letter-spacing: 0.02em;
-  }
-  #lockBtn .sub {
-    font-size: 10px;
-  }
 
   #title {
     gap: 20px;
@@ -1063,30 +1064,34 @@ button {
     min-width: 0;
   }
 
-  /* その上の段：目押し・レール固定・ゴールドラッシュ */
+  /* その上の段：目押し・ゴールドラッシュ（左右に半分ずつ） */
   #manualBtn {
     left: 6px;
     right: auto;
     bottom: 56px;
-    height: 72px;
-  }
-  #lockBtn {
-    left: 50%;
-    right: auto;
-    bottom: 56px;
-    transform: translateX(-50%);
-  }
-  #lockBtn:active {
-    transform: translateX(-50%) scale(0.96);
+    width: calc(50% - 9px);
+    height: 64px;
   }
   #sweepBtn {
     right: 6px;
     bottom: 56px;
-    height: 72px;
+    width: calc(50% - 9px);
+    height: 64px;
     justify-content: center;
   }
+  /* いちばん上の段：操作ボタン（↑・↓・投入）。投入は右手の親指で押しやすいよう右に大きく */
+  #touchPad {
+    left: 6px;
+    right: 6px;
+    bottom: 126px;
+    width: auto;
+    height: 60px;
+  }
+  #touchPad .turn {
+    flex-basis: 72px;
+  }
   #toast {
-    bottom: 140px;
+    bottom: 196px;
   }
 
   #title .buttons {
@@ -1172,10 +1177,10 @@ button {
     width: 108px;
   }
 
-  /* 台の右下：上からレール固定・目押し・ゴールドラッシュ */
+  /* 台の右下：上から操作ボタン（↑・↓・投入）・目押し・ゴールドラッシュ */
   #sweepBtn,
   #manualBtn,
-  #lockBtn {
+  #touchPad {
     right: 6px;
     width: 140px;
     height: 64px;
@@ -1192,8 +1197,17 @@ button {
   #manualBtn {
     bottom: 76px;
   }
-  #lockBtn {
+  #touchPad {
     bottom: 146px;
+    gap: 4px;
+  }
+  #touchPad .turn {
+    flex-basis: 36px;
+    font-size: 20px;
+  }
+  #touchPad .drop {
+    font-size: 17px;
+    letter-spacing: 0.04em;
   }
 }
 
@@ -1237,11 +1251,17 @@ body.battleMode #toast {
   min-width: 0;
 }
 
-/* 一時停止・音・メニューへ（1P の枠の下） */
+/* 一時停止・音・メニューへ（画面のいちばん下の真ん中）。
+   一時停止の幕（#pauseOverlay、z-index 5）より手前に出し、一時停止中でも「再開」を押せるようにする */
 #bControls {
+  position: fixed;
+  left: 50%;
+  bottom: 8px;
+  transform: translateX(-50%);
   display: flex;
   gap: 6px;
   pointer-events: auto;
+  z-index: 8;
 }
 
 #bControls button {
@@ -1340,34 +1360,9 @@ body.battleMode #toast {
   filter: grayscale(0.5);
 }
 
-.bPanel .turnTag {
-  display: none;
-  position: absolute;
-  top: -10px;
-  padding: 0 10px;
-  line-height: 17px;
-  border-radius: 10px;
-  font-size: 12px;
-  font-weight: 900;
-  white-space: nowrap;
-  z-index: 1;
-}
 
-.bPanel.p0 .turnTag {
-  right: 10px;
-  background: #ffd75a;
-  color: #402800;
-}
 
-.bPanel.p1 .turnTag {
-  left: 10px;
-  background: #7fdcff;
-  color: #002840;
-}
 
-.bPanel.active .turnTag {
-  display: block;
-}
 
 .bPanel .portrait canvas {
   width: 48px;
@@ -1403,7 +1398,7 @@ body.battleMode #toast {
 
 .bPanel .hpbar {
   position: relative;
-  height: 18px;
+  height: 12px;
   border-radius: 4px;
   background: #401828;
   border: 1px solid rgba(255, 255, 255, 0.35);
@@ -1436,15 +1431,6 @@ body.battleMode #toast {
   background: linear-gradient(#ff7060, #b01810);
 }
 
-.bPanel .hpbar .num {
-  position: absolute;
-  inset: 0;
-  font-size: 12px;
-  font-weight: bold;
-  line-height: 18px;
-  text-align: center;
-  text-shadow: 0 0 3px #000, 0 0 3px #000;
-}
 
 .bPanel .row {
   display: flex;
@@ -1528,11 +1514,15 @@ body.battleMode #toast {
   transition: width 0.3s;
 }
 
+/* 効果の札（★・ガード・サイド落ちなど）の行。札があってもなくても枠の高さが変わらないよう、
+   いつも 1 行分の高さをとっておき、折り返さない（入りきらない分は隠す） */
 .bPanel .effects {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow: hidden;
   gap: 4px;
-  min-height: 0;
+  height: 17px;
+  align-items: center;
 }
 
 .bPanel.p1 .effects {
@@ -1602,7 +1592,7 @@ body.battleMode #toast {
 #bBottom {
   position: fixed;
   left: 50%;
-  bottom: 10px;
+  bottom: 46px; /* いちばん下の一時停止などのボタンの上 */
   transform: translateX(-50%);
   width: min(780px, calc(100vw - 20px));
   display: flex;
@@ -2153,6 +2143,10 @@ body.battleMode #dialog button {
     padding: 4px 6px;
     gap: 4px;
   }
+  /* 手番で枠が太くなる分（2px → 4px）だけ内側の余白を減らし、枠の高さを変えない */
+  .bPanel.active {
+    padding: 2px 4px;
+  }
   #bControls {
     gap: 3px;
   }
@@ -2180,11 +2174,7 @@ body.battleMode #dialog button {
     font-size: 12px;
   }
   .bPanel .hpbar {
-    height: 14px;
-  }
-  .bPanel .hpbar .num {
-    font-size: 10px;
-    line-height: 14px;
+    height: 10px;
   }
   .bPanel .chip {
     font-size: 9px;
@@ -2212,8 +2202,11 @@ body.battleMode #dialog button {
   #bTop .turnNo b {
     font-size: 16px;
   }
-  #bBottom {
+  #bControls {
     bottom: 4px;
+  }
+  #bBottom {
+    bottom: 34px;
     width: calc(100vw - 8px);
     gap: 4px;
   }
@@ -2495,10 +2488,29 @@ body.battleMode #dialog button {
 }
 
 /* バトルモード：画面下の順番の線（キャラの顔が左から右へ進み、右端の「TURN」に届いた方の番） */
+/* スマホの縦向きで、奥のスクリーンの映像を大きく写す帯（位置と大きさは battle.ts の layoutBand で決める） */
+#bScreenBand {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  display: none;
+  box-sizing: content-box;
+  border: 3px solid #c0c8e0;
+  border-radius: 6px;
+  background: #141040;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+  z-index: 4;
+}
+
+#bScreenBand.on {
+  display: block;
+}
+
 #bOrder {
   position: fixed;
   left: 50%;
-  bottom: 96px;
+  bottom: 132px;
   transform: translateX(-50%);
   width: min(620px, calc(100vw - 40px));
   display: flex;
@@ -3089,13 +3101,9 @@ body.battleMode #dialog button {
 }
 
 #bTop.doubles .bPanel .hpbar {
-  height: 15px;
+  height: 10px;
 }
 
-#bTop.doubles .bPanel .hpbar .num {
-  font-size: 11px;
-  line-height: 15px;
-}
 
 #bTop.doubles .bPanel .row {
   font-size: 12px;
@@ -3123,25 +3131,7 @@ body.battleMode #dialog button {
   filter: none;
 }
 
-.bPanel .targetTag {
-  display: none;
-  position: absolute;
-  bottom: -9px;
-  left: 10px;
-  padding: 0 8px;
-  line-height: 16px;
-  border-radius: 8px;
-  background: #ff4050;
-  color: #fff;
-  font-size: 11px;
-  font-weight: 900;
-  white-space: nowrap;
-  z-index: 1;
-}
 
-.bPanel.target .targetTag {
-  display: block;
-}
 
 /* 倒れた選手の枠：暗くして「DOWN」と重ねる */
 .bPanel.down {
@@ -3164,22 +3154,14 @@ body.battleMode #dialog button {
   text-shadow: 0 0 4px #000, 0 0 4px #000;
 }
 
-/* 順番の線：上に味方 2 人、下に敵 2 人。2 人目（バディ・敵の 2 人目）を線から遠い側に置く */
-#bOrder.doubles .track {
-  height: 128px;
+/* 順番の線：ダブルスでも、上に味方、下に敵の 1 段ずつ。
+   同じ側の 2 人は同じ段に並ぶ（位置が近いときは重なる）。1P とその番のキャラを手前に出す */
+#bOrder.doubles .icon.slot0 {
+  z-index: 1;
 }
 
-#bOrder.doubles .icon {
-  width: 34px;
-  height: 30px;
-}
-
-#bOrder.doubles .icon.p0.slot1 {
-  transform: translate(-50%, calc(-200% - 4px));
-}
-
-#bOrder.doubles .icon.p1.slot1 {
-  transform: translate(-50%, calc(100% + 4px));
+#bOrder .icon.now {
+  z-index: 2;
 }
 
 #bOrder .icon.down {
@@ -3229,13 +3211,6 @@ body.battleMode #dialog button {
 }
 
 @media (max-width: 600px) {
-  #bOrder.doubles .track {
-    height: 108px;
-  }
-  #bOrder.doubles .icon {
-    width: 28px;
-    height: 25px;
-  }
   #bTop.doubles .bPanel .name {
     font-size: 12px;
   }
@@ -3254,3 +3229,173 @@ body.battleMode #dialog button {
   font-weight: bold;
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
 }
+
+/* ---------------------------------------------------------------
+   バトルモード：操作ボタン（↑・↓・投入。タッチ操作の端末だけに出す）
+   広い画面（タブレットなど）では、台の右に縦に並べる
+   --------------------------------------------------------------- */
+body.battleMode #touchPad {
+  top: 50%;
+  bottom: auto;
+  right: 12px;
+  width: 80px;
+  height: 220px;
+  transform: translateY(-50%);
+  flex-direction: column;
+}
+
+body.battleMode #touchPad .turn {
+  flex: 0 0 56px;
+}
+
+/* ダブルス：キャラの枠は、名前と手持ちを 1 行にまとめて低くする（PC・スマホとも）。
+   味方は「名前｜手持ち」、敵は左右を入れ替えて「手持ち｜名前」。SP はバーだけで見せる */
+#bTop.doubles .bPanel .info {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 3px 6px;
+}
+#bTop.doubles .bPanel.p1 .info {
+  grid-template-columns: auto 1fr;
+}
+#bTop.doubles .bPanel .name {
+  grid-column: 1;
+  grid-row: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#bTop.doubles .bPanel .row {
+  grid-column: 2;
+  grid-row: 1;
+}
+#bTop.doubles .bPanel.p1 .name {
+  grid-column: 2;
+}
+#bTop.doubles .bPanel.p1 .row {
+  grid-column: 1;
+}
+#bTop.doubles .bPanel .row .sp {
+  display: none;
+}
+#bTop.doubles .bPanel .hpbar,
+#bTop.doubles .bPanel .spbar,
+#bTop.doubles .bPanel .effects {
+  grid-column: 1 / -1;
+}
+
+/* ---------------------------------------------------------------
+   バトルモード：スマホの縦向き（幅 600px 以下）
+   ・上：左右にキャラの枠。その下の真ん中に TURN と時計（残りの投入枚数は時計の右）
+   ・下：下から「一時停止などのボタン」「ターンの段（スキル・ターン終了）」「操作ボタン」「順番の線」
+   --------------------------------------------------------------- */
+@media (max-width: 600px) {
+  /* 時計をちょうど真ん中に置くため、3 列に分ける（左：TURN、真ん中：時計、右：残りの枚数など）。
+     左右の列は、中身の長さにかかわらず同じ幅に固定する（minmax(0, 1fr)。ただの 1fr だと、
+     右の「○○のターン中…」が長いときに列が広がり、時計と TURN が左右にちらちら動くため） */
+  #bTop .bCenter {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: center;
+    gap: 6px;
+  }
+  #bTop .turnNo {
+    justify-self: end;
+    font-size: 11px;
+    padding: 2px 8px;
+  }
+  /* ターン数の桁が変わっても TURN の枠の幅が変わらないよう、数字を等幅にして 2 桁分の幅をとる */
+  #bTop .turnNo b {
+    display: inline-block;
+    min-width: 2ch;
+    text-align: center;
+    font-size: 14px;
+    font-variant-numeric: tabular-nums;
+  }
+  #bTop .clock {
+    width: 40px;
+    height: 40px;
+  }
+  /* 右の枠は 2 段にして、右の列の幅に収める（上：「○○のターン中…」と投了ボタン、下：投入できる枚数の印） */
+  #bTop .dropsLeft {
+    justify-self: start;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+  #bTop .dropsLeft.show {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+  #bTop .dropsLeft .pips {
+    flex-basis: 100%;
+  }
+  /* 「投了」ボタンは、待ちの文字と同じ高さに収めて、段の高さ（時計の高さ）を超えないようにする */
+  #bTop .dropsLeft .resign {
+    padding: 0 8px;
+    border-width: 1px;
+    font-size: 11px;
+    line-height: 16px;
+  }
+  .bPanel .effects {
+    height: 14px;
+  }
+
+  /* ターンの段：倍率・ガードの表示は、ターン終了ボタンの上に置く
+     （別の行にすると、ターン中だけ段が高くなり、上の操作ボタンに重なるため） */
+  #bBottom .turnBar {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    min-height: 0;
+  }
+  #bBottom #skillBtn {
+    grid-column: 1;
+    grid-row: 1 / span 2;
+  }
+  #bBottom .turnBar .info {
+    grid-column: 2;
+    grid-row: 1;
+    flex-basis: auto;
+    justify-content: center;
+    gap: 0 6px;
+  }
+  #bBottom .turnBar .info:empty {
+    display: none;
+  }
+  #bBottom .mul {
+    font-size: 15px;
+  }
+  #bBottom .guardNow {
+    font-size: 12px;
+  }
+  #bBottom #endTurn {
+    grid-column: 2;
+    grid-row: 2;
+  }
+  #bBottom .turnBar .info:empty ~ #endTurn {
+    grid-row: 1 / span 2;
+  }
+
+  body.battleMode #touchPad {
+    top: auto;
+    left: 4px;
+    right: 4px;
+    bottom: 118px;
+    width: auto;
+    height: 52px;
+    transform: none;
+    flex-direction: row;
+  }
+  body.battleMode #touchPad .turn {
+    flex: 0 0 72px;
+  }
+  #bOrder {
+    bottom: 178px;
+  }
+  /* 左端のアイコンが画面の外にはみ出さないよう、線の左に余白をとる */
+  #bOrder .track {
+    margin-left: 16px;
+    margin-right: 46px;
+  }
+}
+
