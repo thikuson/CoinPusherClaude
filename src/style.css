@@ -390,6 +390,61 @@ body:has(#loading) #hud {
   background: linear-gradient(#2c9a48, #17602a);
 }
 
+/* メニューへ（操作ボタンの並びの右端） */
+#menuBtn {
+  height: 44px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 2px solid #c0c0d0;
+  background: linear-gradient(#5a5a70, #33334a);
+  font-size: 15px;
+  font-weight: bold;
+}
+
+#menuBtn:hover,
+#pauseOverlay .toMenu:hover {
+  filter: brightness(1.15);
+}
+
+/* 一時停止の画面の「メニューへ」（スマホでは、ここからメニューへ戻る） */
+#pauseOverlay .toMenu {
+  margin-top: 8px;
+  height: 44px;
+  padding: 0 22px;
+  border-radius: 10px;
+  border: 2px solid #c0c0d0;
+  background: linear-gradient(#5a5a70, #33334a);
+  color: #fff;
+  font-family: inherit;
+  font-size: 16px;
+  font-weight: bold;
+  cursor: pointer;
+}
+
+/* メニューへ戻るかを聞く画面の見出し（ほかの画面の大きな文字より小さくする） */
+#dialog .label.menuAsk {
+  font-size: 34px;
+  letter-spacing: 0.04em;
+}
+
+#dialog button:disabled {
+  opacity: 0.4;
+  cursor: default;
+  filter: none;
+}
+
+/* メニューへ戻るかを聞く画面のボタン：狭い画面では折り返して並べる。「やめる」は目立たない色にする */
+#dialog:has(.menuAsk) .buttons {
+  flex-wrap: wrap;
+  justify-content: center;
+  max-width: calc(100vw - 24px);
+}
+
+#dialog #menuCancel {
+  border-color: #c0c0d0;
+  background: linear-gradient(#5a5a70, #33334a);
+}
+
 /* 音の設定：ON/OFF ボタンと、音量の上下ボタンをひとまとめにする */
 #soundGroup {
   display: flex;
@@ -958,6 +1013,13 @@ button {
   #controls {
     max-width: none;
     gap: 4px;
+  }
+  /* 操作ボタンの並びに「メニューへ」は入りきらないので、一時停止の画面から戻る */
+  #menuBtn {
+    display: none;
+  }
+  #dialog .label.menuAsk {
+    font-size: 24px;
   }
   #saveBtn {
     width: 84px;
@@ -2757,12 +2819,72 @@ body.battleMode #dialog.battleResult .label.win {
   image-rendering: pixelated;
 }
 
-#bOrder .icon.now {
-  box-shadow: 0 0 10px 3px rgba(255, 215, 90, 0.9);
+/* 番のキャラのアイコン：大きさは変えずに、縁を白くして脈打つように光らせ、
+   外へ広がる輪（outline）を繰り返して、「いまこのキャラの番」とわかるようにする */
+#bOrder .icon {
+  --glow: 255, 215, 90;
 }
 
-#bOrder .icon.p1.now {
-  box-shadow: 0 0 10px 3px rgba(127, 220, 255, 0.9);
+#bOrder .icon.p1 {
+  --glow: 127, 220, 255;
+}
+
+#bOrder .icon.now {
+  border-color: #fff;
+  animation:
+    orderGlow 0.9s ease-in-out infinite,
+    orderRing 1.2s ease-out infinite;
+}
+
+@keyframes orderGlow {
+  0%,
+  100% {
+    box-shadow: 0 0 8px 3px rgba(var(--glow), 0.85);
+  }
+  50% {
+    box-shadow:
+      0 0 18px 8px rgba(var(--glow), 1),
+      0 0 4px 1px #fff;
+  }
+}
+
+@keyframes orderRing {
+  0% {
+    outline: 3px solid rgba(var(--glow), 0.9);
+    outline-offset: 0;
+  }
+  100% {
+    outline: 3px solid rgba(var(--glow), 0);
+    outline-offset: 14px;
+  }
+}
+
+/* 番のアイコンの光と輪が、下の段（#bBottom）に隠れないよう、順番の線を手前に出す（クリックは通す） */
+#bOrder {
+  z-index: 6;
+}
+
+/* 「TURN」の札は、光るアイコンより手前に出して、読めるようにする */
+#bOrder .goal {
+  z-index: 3;
+}
+
+/* 右端の「TURN」の札も、番のキャラの側の色で脈打たせる */
+#bOrder.turnP0 .goal,
+#bOrder.turnP1 .goal {
+  animation: goalPulse 0.9s ease-in-out infinite;
+}
+
+#bOrder.turnP1 .goal {
+  background: #7fdcff;
+  color: #062038;
+}
+
+@keyframes goalPulse {
+  50% {
+    transform: translate(6px, -50%) scale(1.15);
+    box-shadow: 0 0 12px 3px rgba(255, 255, 255, 0.7);
+  }
 }
 
 @media (max-width: 600px) {
@@ -3862,4 +3984,47 @@ body.battleMode #touchPad .turn {
     padding: 8px 12px;
     font-size: 14px;
   }
+}
+
+/* 新しい版が公開されたときのお知らせ（画面の上の真ん中。src/update.ts） */
+#updateNotice {
+  position: fixed;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 14px;
+  border-radius: 20px;
+  border: 2px solid #80ff90;
+  background: rgba(10, 30, 20, 0.92);
+  color: #fff;
+  font-size: 14px;
+  font-weight: bold;
+  white-space: nowrap;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+}
+
+#updateNotice button {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 14px;
+  border: none;
+  font-family: inherit;
+  font-weight: bold;
+  cursor: pointer;
+}
+
+#updateNotice .go {
+  background: #2c9a48;
+  color: #fff;
+}
+
+#updateNotice .close {
+  padding: 0 8px;
+  background: transparent;
+  color: #fff;
+  font-size: 16px;
 }

@@ -3013,6 +3013,70 @@ volUp.addEventListener("click", () => {
   soundOn = true;
   applySound();
 });
+// メニューへ戻るボタン（バトルモードと同じく、操作ボタンの並びの右端に置く）。
+// スマホでは並びに入りきらないので、一時停止の画面の「メニューへ」から戻る（style.css）
+const menuBtn = document.createElement("button");
+menuBtn.id = "menuBtn";
+menuBtn.textContent = "メニューへ";
+controlsEl.appendChild(menuBtn);
+menuBtn.addEventListener("click", () => {
+  unlockAudio();
+  confirmToMenu();
+});
+const pauseMenuBtn = document.createElement("button");
+pauseMenuBtn.className = "toMenu";
+pauseMenuBtn.textContent = "メニューへ";
+pauseOverlay.appendChild(pauseMenuBtn);
+pauseMenuBtn.addEventListener("click", () => {
+  unlockAudio();
+  confirmToMenu();
+});
+
+/** メニューの画面へ戻る（ページを読み込み直して、メニューを出す） */
+function goToMenu(): void {
+  location.href = location.pathname;
+}
+
+/**
+ * メニューへ戻ってよいかを聞く。保存していない分が失われるので、保存してから戻るか、保存せずに戻るかを選んでもらう
+ * （JP 抽選中などで保存できないときは、「保存して戻る」を押せなくし、理由を出す）
+ */
+function confirmToMenu(): void {
+  // デモモードは保存しないので、聞かずに戻る
+  if (DEMO_MODE) {
+    goToMenu();
+    return;
+  }
+  if (halted) return; // コンティニューの確認中とゲームオーバーの後は、その画面のボタンで戻る
+  const wasPaused = paused;
+  if (paused) setPaused(false);
+  halted = true; // 聞いている間は、ゲームを止める
+  setAudioPaused(true);
+  const blocked = saveBlockedReason();
+  dialogEl.innerHTML =
+    `<div class="label menuAsk">メニューへ戻りますか？</div>` +
+    `<div class="text">保存していない分は失われます。` +
+    (blocked ? `<br>いまは${blocked}のため、保存できません。` : "") +
+    `</div>` +
+    `<div class="buttons">` +
+    `<button id="menuSave"${blocked ? " disabled" : ""}>保存して戻る</button>` +
+    `<button id="menuNoSave">保存せずに戻る</button>` +
+    `<button id="menuCancel">やめる</button>` +
+    `</div>`;
+  dialogEl.classList.add("on");
+  dialogEl.querySelector("#menuSave")!.addEventListener("click", () => {
+    if (saveGame()) goToMenu();
+    else showToast("保存に失敗しました");
+  });
+  dialogEl.querySelector("#menuNoSave")!.addEventListener("click", goToMenu);
+  dialogEl.querySelector("#menuCancel")!.addEventListener("click", () => {
+    dialogEl.classList.remove("on");
+    halted = false;
+    setAudioPaused(false);
+    if (wasPaused) setPaused(true);
+  });
+}
+
 const toastEl = document.createElement("div");
 toastEl.id = "toast";
 document.body.appendChild(toastEl);

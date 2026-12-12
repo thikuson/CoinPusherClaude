@@ -1692,9 +1692,20 @@ function makeFace(c: CharDef, flip: boolean): HTMLCanvasElement {
   return canvas;
 }
 
+/** いま番のキャラ（「○○のターン」の表示の間も含む。だれの番でもなければ -1） */
+function turnHolder(): number {
+  if (phase === "banner") return nextOwner;
+  if (phase === "turn" || phase === "settle") return owner;
+  return -1;
+}
+
 /** アイコンの位置を更新する（毎フレーム） */
 function updateOrderBar(dt: number): void {
   if (!fighters) return;
+  // 番のキャラの側の色で、右端の「TURN」の札も光らせる
+  const holder = turnHolder();
+  orderEl.classList.toggle("turnP0", holder >= 0 && teamOf(holder) === 0);
+  orderEl.classList.toggle("turnP1", holder >= 0 && teamOf(holder) === 1);
   for (const f of fighters) {
     const side = f.idx;
     const target = Math.max(0, Math.min(1, f.atb));
@@ -1704,7 +1715,8 @@ function updateOrderBar(dt: number): void {
     const el = orderEl.querySelector<HTMLElement>(`.icon.f${side}`);
     if (el) {
       el.style.left = `${orderShown[side] * 100}%`;
-      el.classList.toggle("now", (phase === "turn" || phase === "settle") && owner === side);
+      // 番のキャラのアイコンは、大きくして光らせる（「○○のターン」の表示が出たときから、番の終わりまで）
+      el.classList.toggle("now", turnHolder() === side);
       // 倒れた選手は、もう番が回ってこないので暗くする
       el.classList.toggle("down", !alive(side));
     }
