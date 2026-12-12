@@ -136,9 +136,10 @@ const GUARD_BASE_DROPS = 6;
 const COMBO_WINDOW = 1.5; // 前のコインが落ちてから、この秒数の間に次が落ちればコンボが続く
 const COMBO_BONUS_EVERY = 5; // このコンボごとに、スクリーンからコインのごほうびが降ってくる
 const COMBO_BONUS_COINS = 2; // コンボのごほうびのコインの枚数
-const SPILL_COMBO = 5; // このコンボ以上の攻撃が当たると、殴られたキャラからコインが 1 枚はじけ飛び、台へ降る
+// 1 ターンに相手へ与えたダメージがこの値に達するごとに、殴られたキャラからコインが 1 枚はじけ飛び、台へ降る
+// （以前はコンボ 5 以上の攻撃 1 回ごとに 1 枚だったが、攻撃力の低いキャラでも手数だけで毎ターン 4 枚奪えたので、ダメージの大きさで決める）
+const SPILL_DAMAGE = 30;
 const SPILL_MAX_PER_TURN = 4; // 1 ターンに飛び散るコインの上限（降ったコインでさらに落ちて、止まらなくなるのを防ぐ）
-const BOMB_SPILL = 2; // ボムメダルが当たったときに飛び散るコインの枚数
 const RUSH_COMBO = 10; // このコンボに達すると「コインラッシュ」が起きる（1 ターンに 1 回まで）
 const RUSH_COINS = 10; // コインラッシュでスクリーンから降るコインの枚数
 const RUSH_TIME = 6; // コインラッシュ・ラッシュメダルで、プッシャーが速くなる秒数
@@ -274,19 +275,23 @@ const pusherMat = new THREE.MeshStandardMaterial({ color: 0xd8dce8, metalness: 0
 
 // 台の床（上面が y = 0）。左右の手前寄りに、サイド落ちの落とし口を空ける
 const TABLE_BACK_Z = WALL_Z - 1;
+// 台の上を滑りやすくするとき（ペンギンのスキル）に摩擦を変える当たり判定（床とプッシャー）
+const slipColliders: RAPIER.Collider[] = [];
 {
   const T = 0.5; // 床の厚さの半分
   // 奥の部分（左右いっぱい。落とし口より奥）
-  addStaticBox([TABLE_HALF_W, T, (SIDE_GAP_Z0 - TABLE_BACK_Z) / 2], [0, -T, (SIDE_GAP_Z0 + TABLE_BACK_Z) / 2], tableMat);
+  slipColliders.push(addStaticBox([TABLE_HALF_W, T, (SIDE_GAP_Z0 - TABLE_BACK_Z) / 2], [0, -T, (SIDE_GAP_Z0 + TABLE_BACK_Z) / 2], tableMat));
   // 真ん中（左右の落とし口の間）
   const midHalfW = TABLE_HALF_W - SIDE_GAP_W;
-  addStaticBox([midHalfW, T, (FRONT_Z - SIDE_GAP_Z0) / 2], [0, -T, (FRONT_Z + SIDE_GAP_Z0) / 2], tableMat);
+  slipColliders.push(addStaticBox([midHalfW, T, (FRONT_Z - SIDE_GAP_Z0) / 2], [0, -T, (FRONT_Z + SIDE_GAP_Z0) / 2], tableMat));
   // 左右の落とし口より手前の部分
   for (const s of [-1, 1]) {
-    addStaticBox(
-      [SIDE_GAP_W / 2, T, (FRONT_Z - SIDE_GAP_Z1) / 2],
-      [s * (TABLE_HALF_W - SIDE_GAP_W / 2), -T, (FRONT_Z + SIDE_GAP_Z1) / 2],
-      tableMat,
+    slipColliders.push(
+      addStaticBox(
+        [SIDE_GAP_W / 2, T, (FRONT_Z - SIDE_GAP_Z1) / 2],
+        [s * (TABLE_HALF_W - SIDE_GAP_W / 2), -T, (FRONT_Z + SIDE_GAP_Z1) / 2],
+        tableMat,
+      ),
     );
     // 落とし口の中の暗い底と、ふちの黄色い線（見た目だけ）
     const pit = new THREE.Mesh(
@@ -381,10 +386,13 @@ let pusherPhase = 0;
 const pusherBody = world.createRigidBody(
   RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, PUSHER_CENTER_Y, pusherFrontZ(0) - PUSHER_HALF_D),
 );
-world.createCollider(
-  RAPIER.ColliderDesc.cuboid(TABLE_HALF_W - 0.02, PUSHER_HALF_H, PUSHER_HALF_D).setFriction(0.5).setRestitution(0.05),
-  pusherBody,
+slipColliders.push(
+  world.createCollider(
+    RAPIER.ColliderDesc.cuboid(TABLE_HALF_W - 0.02, PUSHER_HALF_H, PUSHER_HALF_D).setFriction(0.5).setRestitution(0.05),
+    pusherBody,
+  ),
 );
+const slipFrictions = slipColliders.map((c) => c.friction()); // ふだんの摩擦（元に戻すときに使う）
 const pusherMesh = new THREE.Mesh(
   new THREE.BoxGeometry((TABLE_HALF_W - 0.02) * 2, PUSHER_HALF_H * 2, PUSHER_HALF_D * 2),
   pusherMat,
@@ -583,6 +591,7 @@ function pickBonusKind(): BonusKind {
 class BonusItem {
   body: RAPIER.RigidBody | null = null;
   respawn = -1;
+  temp = false; // スキルで落としたメダル（落ちたら代わりを出さずに消す）
   mesh: THREE.Mesh;
   constructor(
     public kind: BonusKind,
@@ -627,8 +636,45 @@ class BonusItem {
 
 const bonusItems = BONUS_STARTS.map((p) => new BonusItem(pickBonusKind(), { x: p.x, y: BONUS_HALF_H + 0.02, z: p.z }));
 
+// スキルで落とすメダル（ウサギ・コアラ）。スクリーンの下の払い出し口から、1 枚ずつ順に落とす
+const skillMedalQueue: BonusId[] = [];
+let skillMedalTimer = 0;
+const SKILL_MEDAL_GAP = 0.5; // 次のメダルを落とすまでの秒数
+
+function stepSkillMedals(): void {
+  if (skillMedalQueue.length === 0) return;
+  skillMedalTimer -= STEP;
+  if (skillMedalTimer > 0) return;
+  const pos = { x: (Math.random() * 2 - 1) * 1.8, y: HOOD_BOTTOM - BONUS_HALF_H - 0.3, z: WALL_Z + BONUS_R + 0.1 };
+  // ほかのメダルと重なる位置には出さない（少し待ってから、別の位置で出し直す）
+  const blocked = bonusItems.some((o) => {
+    if (!o.body) return false;
+    const q = o.body.translation();
+    return Math.hypot(q.x - pos.x, q.y - pos.y, q.z - pos.z) < 1.4;
+  });
+  if (blocked) {
+    skillMedalTimer = 0.1;
+    return;
+  }
+  const kind = BONUS_KINDS.find((k) => k.id === skillMedalQueue[0])!;
+  skillMedalQueue.shift();
+  const item = new BonusItem(kind, pos);
+  item.temp = true;
+  bonusItems.push(item);
+  skillMedalTimer = SKILL_MEDAL_GAP;
+}
+
+/** スキルで落としたメダルを片付ける */
+function removeTempMedal(item: BonusItem): void {
+  if (item.body) world.removeRigidBody(item.body);
+  item.body = null;
+  scene.remove(item.mesh);
+  bonusItems.splice(bonusItems.indexOf(item), 1);
+}
+
 function stepBonusItems(): void {
-  for (const item of bonusItems) {
+  stepSkillMedals();
+  for (const item of [...bonusItems]) {
     if (item.body) {
       const p = item.body.translation();
       const overEdge = p.z > FRONT_Z + 0.05 && p.y < -0.25;
@@ -637,6 +683,10 @@ function stepBonusItems(): void {
         world.removeRigidBody(item.body);
         item.body = null;
         item.mesh.visible = false;
+        if (item.temp) {
+          removeTempMedal(item);
+          continue;
+        }
         item.respawn = BONUS_RESPAWN;
         item.setKind(pickBonusKind());
       }
@@ -942,6 +992,7 @@ const spillQueue: number[] = []; // 殴られたキャラから飛び散るコ�
 let rushDrop = 0; // ラッシュメダルで、上の段（プッシャーの上）に降らせるコインの残り
 let rushDropTimer = 0;
 let rushLeft = 0; // プッシャーが速く動く残り秒数
+let slipLeft = 0; // 台の上が滑りやすい残り秒数（ペンギンのスキル）
 let turnWon = 0; // このターンに受け皿へ落ちた枚数（「○ HIT!」の演出に使う）
 let turnDamage = 0; // このターンに相手へ与えたダメージの合計（ターンの終わりに表示する）
 let turnMaxCombo = 0; // このターンの最大コンボ
@@ -992,10 +1043,22 @@ function pickTarget(att: number): number {
   return turnTarget;
 }
 
+// ピンチ：HP が赤（最大 HP の PINCH_RATIO 以下）のあいだは、最後の力を振り絞って攻撃力が上がる
+// （HP の差がついても、負けている側に逆転の目を残す。上げすぎると一発で逆転してしまうので 1.25 倍にとどめる）
+const PINCH_RATIO = 0.25; // HP バーが赤になる割合と同じ
+const PINCH_ATK = 1.25;
+
+/** ピンチ（HP が赤）か */
+function inPinch(side: number): boolean {
+  const f = fighters[side];
+  return f.hp > 0 && f.hp <= f.char.maxHp * PINCH_RATIO;
+}
+
 /** いまの手番で効いている攻撃力の倍率 */
 function atkMul(side: number, at = half): number {
   let m = 1;
   for (const x of mods) if (x.side === side && x.from <= at && at <= x.to) m *= x.mul;
+  if (inPinch(side)) m *= PINCH_ATK;
   return m;
 }
 
@@ -1029,11 +1092,21 @@ function applyDamage(side: number, n: number): void {
   if (phase === "over" || !alive(side)) return;
   const f = fighters[side];
   if (owner >= 0 && f.team !== teamOf(owner)) {
+    const before = Math.floor(turnDamage / SPILL_DAMAGE);
     turnDamage += Math.min(n, f.hp);
     stats.dmg[owner] += Math.min(n, f.hp);
+    // このターンのダメージの合計が SPILL_DAMAGE の区切りを越えるごとに、殴られたキャラからコインが飛び散る（ボムメダルの分も数える）
+    const spill = Math.floor(turnDamage / SPILL_DAMAGE) - before;
+    if (spill > 0) spillFrom(side, spill);
   }
+  const wasPinch = inPinch(side);
   f.hp = Math.max(0, f.hp - n);
   screen.setHp(side, f.hp);
+  // ピンチになった瞬間に知らせる
+  if (!wasPinch && inPinch(side)) {
+    screen.popText(side, `ピンチ！ ⚔×${PINCH_ATK}`, "#ff8060");
+    screen.flash(side);
+  }
   if (f.hp <= 0) {
     // JP 抽選のように、カメラをスクリーンへ寄せ、キャラの動きをスローモーションで見せる
     f.down = true;
@@ -1204,8 +1277,6 @@ function launchFallTrails(): void {
             else {
               playHit(c);
               applyDamage(target, dmg);
-              // 大きなコンボの攻撃は、殴られたキャラからコインをはじき飛ばす
-              if (c >= SPILL_COMBO) spillFrom(target, 1);
             }
           },
         };
@@ -1249,7 +1320,6 @@ function onBonusWon(kind: BonusKind, p: { x: number; y: number; z: number }): vo
             onImpact: () => {
               playHit(6);
               applyDamage(target, n);
-              spillFrom(target, BOMB_SPILL);
             },
           };
         });
@@ -1300,7 +1370,23 @@ function onBonusWon(kind: BonusKind, p: { x: number; y: number; z: number }): vo
 // ---------------------------------------------------------------
 // スキル（1 キャラに 1 つ。自分のターンの投入中に、SP を使って発動する。1 ターンに 1 回まで）
 // ---------------------------------------------------------------
-const SKILL_RUSH_TIME = 8; // タヌキのスキルで、プッシャーが速く動く秒数
+const SKILL_RUSH_TIME = 10; // タヌキのスキルで、プッシャーが速く動く秒数
+const SKILL_SLIP_TIME = 6; // ペンギンのスキルで、台の上が滑りやすい秒数（10 秒では、はまったときに強すぎた）
+// 滑りやすいときの床とプッシャーの摩擦（ふだんは 0.3〜0.5）。
+// ふだんはコインの摩擦 0.55 との平均（床 0.43・プッシャー 0.53）がかかるが、滑りやすいときはこの値がそのままかかる。
+// 0.03 や 0.15 では滑りすぎて、ペンギンが強くなりすぎたので 0.2 にした（床はふだんの約半分）
+const SLIP_FRICTION = 0.2;
+
+/** 台の上の滑りやすさを切り替える（床とプッシャーの摩擦を下げ、床を氷のような青に光らせる） */
+function setSlippery(on: boolean): void {
+  slipColliders.forEach((c, i) => {
+    c.setFriction(on ? SLIP_FRICTION : slipFrictions[i]);
+    // コインの摩擦と平均せずに、低い方（床の値）を使わせる
+    c.setFrictionCombineRule(on ? RAPIER.CoefficientCombineRule.Min : RAPIER.CoefficientCombineRule.Average);
+  });
+  tableMat.emissive.setHex(on ? 0x2060a0 : 0x000000);
+  tableMat.roughness = on ? 0.05 : 0.35;
+}
 
 function canUseSkill(side: number): boolean {
   if (phase !== "turn" || owner !== side || paused || skillUsed) return false;
@@ -1319,17 +1405,20 @@ function useSkill(side: number): void {
   screen.flash(side);
   playSkill();
   switch (sk.effect) {
-    case "maxDrops12":
-      maxDrops = Math.max(maxDrops, 12);
-      break;
     case "maxDrops10":
       maxDrops = Math.max(maxDrops, 10);
       break;
-    case "freeCoins4":
-      payoutLeft += 4;
+    case "speedMedals":
+      // メダルの効果は、ふだんのメダルと同じく、受け皿に落ちたときの番のキャラに出る
+      skillMedalQueue.push("spdUp", "spdDown");
       break;
-    case "freeCoins3":
-      payoutLeft += 3;
+    case "rushBombMedals":
+      skillMedalQueue.push("rush", "bomb");
+      break;
+    case "slipperyTable":
+      slipLeft = SKILL_SLIP_TIME;
+      setSlippery(true);
+      screen.popText(side, "つるつる！", "#a0e0ff");
       break;
     case "slowFoe": {
       // 狙っている相手 1 人だけに効く
@@ -1873,7 +1962,7 @@ function cpuUseSkill(): boolean {
   const me = owner;
   if (!canUseSkill(me)) return false;
   const e = fighters[me].char.skill.effect;
-  if ((e === "maxDrops12" || e === "maxDrops10") && fighters[me].hand < 16) return false;
+  if (e === "maxDrops10" && fighters[me].hand < 16) return false;
   if (Math.random() < 0.75) {
     useSkill(me);
     return true;
@@ -3644,6 +3733,9 @@ function endGame(winner: 0 | 1 | 2, reason: string, delay = 2.2): void {
 function resetTable(): void {
   for (const c of coins) world.removeRigidBody(c);
   coins.length = 0;
+  // スキルで落としたメダルは片付ける（残りの予約も消す）
+  for (const b of bonusItems.filter((o) => o.temp)) removeTempMedal(b);
+  skillMedalQueue.length = 0;
   bonusItems.forEach((b, i) => {
     if (b.body) world.removeRigidBody(b.body);
     b.body = null;
@@ -3657,6 +3749,8 @@ function resetTable(): void {
   spillQueue.length = 0;
   rushDrop = 0;
   rushLeft = 0;
+  if (slipLeft > 0) setSlippery(false);
+  slipLeft = 0;
   placeStartCoins();
   warmingUp = true;
   for (let i = 0; i < WARMUP_STEPS; i++) stepPhysics();
@@ -3773,7 +3867,7 @@ function showCharSelect(mine: CharId | null = null): void {
       `<div class="stat dropsRow" title="1 ターンに投入できる枚数"><span><i class="pip"></i></span><b>${c.maxDrops}</b></div>` +
       `<div title="HP">${stat("♥", c.maxHp, 1050)}</div>` +
       `<div title="攻撃">${stat("⚔", c.atk, 1.4)}</div>` +
-      `<div title="防御">${stat("🛡", c.def, 1.3)}</div>` +
+      `<div title="防御">${stat("🛡", c.def, 1.25)}</div>` +
       `<div title="回避">${stat("💨", c.eva, 0.18)}</div>` +
       `<div title="素早さ">${stat("⚡", c.spd, 1.35)}</div>` +
       `<div class="skillBox"><div class="sname">${c.skill.name}<span>SP ${c.skill.cost}</span></div><div class="sdesc">${c.skill.desc}</div></div>` +
@@ -3894,6 +3988,13 @@ function stepPhysics(): void {
   // コインラッシュ・ラッシュメダルの間は、プッシャーが速く動く
   const speed = rushLeft > 0 ? RUSH_SPEED : 1;
   rushLeft = Math.max(0, rushLeft - STEP);
+  if (slipLeft > 0) {
+    slipLeft -= STEP;
+    if (slipLeft <= 0) {
+      slipLeft = 0;
+      setSlippery(false);
+    }
+  }
   pusherPhase = (pusherPhase + (STEP / PUSHER_PERIOD) * speed) % 1;
   pusherBody.setNextKinematicTranslation({ x: 0, y: PUSHER_CENTER_Y, z: pusherFrontZ(pusherPhase) - PUSHER_HALF_D });
   if (launchers) for (const l of launchers) l.step();
@@ -3968,6 +4069,13 @@ if (import.meta.env.DEV) {
       spill: (side: 0 | 1, n: number) => spillFrom(side, n),
       rushMedal: () => onBonusWon(BONUS_KINDS.find((k) => k.id === "rush")!, { x: 0, y: -1, z: FRONT_Z + 0.5 }),
       bonus: (id: string) => onBonusWon(BONUS_KINDS.find((k) => k.id === id)!, { x: 0, y: -1, z: FRONT_Z + 0.5 }),
+      // スキルで落とすメダルと、台の滑りやすさ
+      medals: (...ids: BonusId[]) => skillMedalQueue.push(...ids),
+      slip: (sec = SKILL_SLIP_TIME) => {
+        slipLeft = sec;
+        setSlippery(true);
+      },
+      slipState: () => ({ slipLeft, frictions: slipColliders.map((c) => c.friction()), temps: bonusItems.filter((b) => b.temp).length }),
       coinRush: () => {
         payoutLeft += RUSH_COINS;
         rushLeft = RUSH_TIME;
