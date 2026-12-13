@@ -610,13 +610,13 @@ interface BonusKind {
 const BONUS_KINDS: BonusKind[] = [
   { id: "heal", name: "回復メダル", icon: "♥", color: "#e83050", amount: 75, weight: 25 },
   { id: "bomb", name: "ボムメダル", icon: "✸", color: "#404048", amount: 75, weight: 25 },
-  { id: "bag", name: "コイン袋", icon: "＋5", color: "#d0a020", amount: 5, weight: 20 },
-  { id: "shower", name: "コインシャワー", icon: "×8", color: "#2a70e0", amount: 8, weight: 15 },
+  { id: "bag", name: "コイン袋メダル", icon: "＋5", color: "#d0a020", amount: 5, weight: 20 },
+  { id: "shower", name: "コインシャワーメダル", icon: "×8", color: "#2a70e0", amount: 8, weight: 15 },
   { id: "sp", name: "SP メダル", icon: "SP", color: "#9040d0", amount: 4, weight: 15 },
   { id: "rush", name: "ラッシュメダル", icon: "R", color: "#e07010", amount: 8, weight: 15 },
   // 素早さ：amount は順番のゲージの百分率（50 ならゲージの半分）
-  { id: "spdUp", name: "素早さアップ", icon: "速↑", color: "#20b070", amount: 50, weight: 14 },
-  { id: "spdDown", name: "素早さダウン", icon: "速↓", color: "#5060a0", amount: 50, weight: 14 },
+  { id: "spdUp", name: "素早さアップメダル", icon: "速↑", color: "#20b070", amount: 50, weight: 14 },
+  { id: "spdDown", name: "素早さダウンメダル", icon: "速↓", color: "#5060a0", amount: 50, weight: 14 },
 ];
 const BONUS_R = 0.5;
 const BONUS_HALF_H = 0.12;
