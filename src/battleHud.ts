@@ -189,7 +189,7 @@ handoffEl.addEventListener("pointerdown", (ev) => {
 // カメラ：HP が 0 になった瞬間は、JP 抽選のようにスクリーンへ寄せる
 // ---------------------------------------------------------------
 export const KO_CAM_TIME = 4.0; // スクリーンへ寄せておく秒数（倒れたキャラと勝ったキャラの姿を見せる）
-export const KO_AFTERGLOW = 2.0; // カメラが戻り始めてから、勝ち負けの表示を出すまでの秒数（余韻）
+export const KO_AFTERGLOW = 1.5; // カメラが戻り始めてから、勝ち負けの表示を出すまでの秒数（余韻。以前の 2 秒では長く感じたので縮めた）
 export const KO_CAM_TIME_SUB = 3.0; // ダブルスで 1 人目が倒れたときに、スクリーンへ寄せておく秒数（試合は続く）
 const camTarget = new THREE.Vector3();
 const koCamPos = new THREE.Vector3();
@@ -447,8 +447,11 @@ const pauseBtn = document.createElement("button");
 controlsEl.appendChild(pauseBtn);
 const soundBtn = document.createElement("button");
 controlsEl.appendChild(soundBtn);
+const fastBtn = document.createElement("button");
+controlsEl.appendChild(fastBtn);
 const menuBtn = document.createElement("button");
 menuBtn.textContent = "メニューへ";
+menuBtn.className = "menuBtn"; // 早送りと押し間違えないよう、少し離して置く（style.css）
 controlsEl.appendChild(menuBtn);
 menuBtn.addEventListener("click", () => {
   location.href = location.pathname;
@@ -667,6 +670,45 @@ function applySound(): void {
     // 保存できなくても、この場の設定としては使える
   }
 }
+// 早送り：人がコインを入れている間を除き、待つだけの場面（CPU の番・コインが落ちきるまでの待ち・順番のゲージ・
+// KO の演出・トーナメント表の演出・VS の画面）を FAST_SPEED 倍の速さで進める。切り替えはブラウザーに覚えておく
+export const FAST_SPEED = 2;
+const FAST_KEY = "coinPusherClaude.fast.v1";
+let fastOn = false;
+try {
+  fastOn = localStorage.getItem(FAST_KEY) === "1";
+} catch {
+  // 読めないときは、早送りなしで始める
+}
+function applyFast(): void {
+  fastBtn.textContent = fastOn ? `▶▶ ${FAST_SPEED} 倍速` : "▶▶ 早送り";
+  fastBtn.classList.toggle("active", fastOn);
+  fastBtn.title = "F キーでも切り替えられます";
+  try {
+    localStorage.setItem(FAST_KEY, fastOn ? "1" : "0");
+  } catch {
+    // 保存できなくても、この場の設定としては使える
+  }
+}
+/** 早送りを切り替える */
+export function toggleFast(): void {
+  fastOn = !fastOn;
+  applyFast();
+}
+applyFast();
+fastBtn.addEventListener("click", () => {
+  unlockAudio();
+  toggleFast();
+});
+/** 早送りがオンか（オンでも、人がコインを入れている間はふつうの速さで進める。battle.ts の frame を参照） */
+export function fastForward(): boolean {
+  return fastOn;
+}
+/** 早送りが効かない場面（人の番など）では、ボタンを薄くして、いまは効いていないことを示す（押して切り替えることはできる） */
+export function setFastIdle(idle: boolean): void {
+  fastBtn.classList.toggle("idle", idle);
+}
+
 export function toggleSound(): void {
   soundOn = !soundOn;
   applySound();

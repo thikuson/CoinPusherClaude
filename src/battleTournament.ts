@@ -5,6 +5,7 @@ import { CHARS, CHAR_IDS, type CharDef, type CharId, getSprite, makePortrait, va
 import { usesTouchPad } from "./touchPad";
 import { DEMO, DOUBLES, HUMANS, PLAYERS } from "./battleConfig";
 import { bs, entryWho, playersLabel, slotsOf, tourStats } from "./battleState";
+import { FAST_SPEED, fastForward } from "./battleHud";
 import { DEMO_BRACKET_WAIT, DEMO_RESTART_WAIT, showChampionCeremony } from "./battleCeremony";
 import { startMatch } from "./battleMatch";
 import { PICK_ORDER, battleUrl } from "./battleSelect";
@@ -663,7 +664,7 @@ function bracketLoop(now: number): void {
   if (!bracketEl.isConnected) return;
   const dt = Math.max(0, Math.min(0.1, (now - brView.last) / 1000));
   brView.last = now;
-  advanceBracket(dt);
+  advanceBracket(fastForward() ? dt * FAST_SPEED : dt);
   brView.raf = requestAnimationFrame(bracketLoop);
 }
 
@@ -720,7 +721,7 @@ function resultSteps(): BrStep[] {
 
 /** トーナメント表を出す（次の試合の前・優勝・敗退のとき）。前に出したときから進んだ結果を、順に演出する */
 /** 試合の前に出す VS の画面（左に左のチーム、右に右のチーム。クリックで飛ばせる） */
-const VS_TIME = 2600; // 出しておくミリ秒
+const VS_TIME = 2000; // 出しておくミリ秒（以前の 2.6 秒では長く感じたので縮めた。「VS」が打ち付けられる動きは 1.2 秒ほどで終わる）
 function showVsIntro(me: Entry, opp: Entry, done: () => void): void {
   const el = document.createElement("div");
   el.id = "vsIntro";
@@ -747,7 +748,7 @@ function showVsIntro(me: Entry, opp: Entry, done: () => void): void {
     el.remove();
     done();
   };
-  const timer = window.setTimeout(finish, VS_TIME);
+  const timer = window.setTimeout(finish, fastForward() ? VS_TIME / FAST_SPEED : VS_TIME);
   el.addEventListener("click", finish);
 }
 

@@ -703,8 +703,9 @@ export function updatePhase(dt: number): void {
       break;
     }
     case "banner":
-      // 交代の確認を出しているときは、押されるまで待つ
-      if (bs.phaseTime > 1.6 && !bs.waitingHandoff) startTurn();
+      // 交代の確認を出しているときは、押されるまで待つ。
+      // 表示の長さは、以前の 1.6 秒では毎ターン待たされる感じがあったので、読める範囲で 1.3 秒に縮めた
+      if (bs.phaseTime > 1.3 && !bs.waitingHandoff) startTurn();
       break;
     case "result":
       if (bs.phaseTime > TURN_RESULT_TIME) nextHalf();

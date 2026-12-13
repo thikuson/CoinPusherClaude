@@ -1455,6 +1455,17 @@ body.battleMode #toast {
   filter: brightness(1.15);
 }
 
+/* 早送りと押し間違えないよう、「メニューへ」だけ少し離す */
+#bControls button.menuBtn {
+  margin-left: 18px;
+}
+
+/* 人の番など、早送りが効かない場面では薄くする（押して切り替えることはできる） */
+#bControls button.idle {
+  opacity: 0.45;
+  filter: saturate(0.3);
+}
+
 /* 残り時間のアナログ時計 */
 #bTop .clockBox {
   margin-top: 6px;
@@ -2423,6 +2434,9 @@ body.battleMode #dialog.battleResult .label.win {
   }
   #bControls button:first-child {
     width: 64px;
+  }
+  #bControls button.menuBtn {
+    margin-left: 10px;
   }
   .bPanel .portrait {
     display: none;

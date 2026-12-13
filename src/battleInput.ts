@@ -7,7 +7,7 @@ import { DEBUG, DEMO, HUMANS, PUSHER_TOP, SP_MAX } from "./battleConfig";
 import { alive, bs, controller, isHuman, teamOf, whoLabel } from "./battleState";
 import { AIM_KEY_SPEED, AIM_NUDGE, type Launcher, camera, renderer } from "./battleBoard";
 import { canEndTurn, finishInput, requestDrop, useSkill } from "./battleTurn";
-import { hideHandoff, setPaused, showToast, toggleSound } from "./battleHud";
+import { hideHandoff, setPaused, showToast, toggleFast, toggleSound } from "./battleHud";
 
 // ---------------------------------------------------------------
 // 操作（人。1 台の端末を交代で使うので、どの人も同じ操作で、番の人の投入機を動かす）
@@ -82,6 +82,10 @@ window.addEventListener("keydown", (ev) => {
   if (ev.code === "KeyM") {
     unlockAudio();
     if (!ev.repeat) toggleSound();
+    return;
+  }
+  if (ev.code === "KeyF") {
+    if (!ev.repeat) toggleFast();
     return;
   }
   // デモでは、一時停止と音のキーだけを受け付ける（矢印キーなどでページが動かないようにだけしておく）

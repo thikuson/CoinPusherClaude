@@ -33,11 +33,11 @@
 import * as THREE from "three";
 import { CHAR_IDS, type CharId } from "./battleChars";
 import { DEMO, FRONT_Z, MAX_STEPS_PER_FRAME, RUSH_COINS, RUSH_TIME, SIM, STEP, urlParams } from "./battleConfig";
-import { bs, chosenTarget, controller, membersOf, selectedTarget, stats, turnNumber } from "./battleState";
+import { bs, chosenTarget, controller, isHuman, membersOf, selectedTarget, stats, turnNumber } from "./battleState";
 import { BONUS_KINDS, type BonusId, Launcher, WARMUP_STEPS, bonusItems, camera, coinMesh, coins, pusherBody, pusherMesh, renderer, scene, skillMedalQueue, slipColliders, world } from "./battleBoard";
 import { stepPhysics } from "./battlePhysics";
 import { SKILL_SLIP_TIME, applyDamage, finishInput, gainTrails, launchFallTrails, onBonusWon, onSideLost, requestDrop, setSlippery, spillFrom, updatePhase, useSkill } from "./battleTurn";
-import { dialogEl, showBigHit, showTurnResult, updateBand, updateCamera, updateOrderBar, updateUi } from "./battleHud";
+import { FAST_SPEED, dialogEl, fastForward, setFastIdle, showBigHit, showTurnResult, updateBand, updateCamera, updateOrderBar, updateUi } from "./battleHud";
 import { updateCpu } from "./battleCpu";
 import { applyKeyTurn, updateTouchPad } from "./battleInput";
 import { advanceBracket, createTournament, showBracket, shuffle, skipBracket, tour } from "./battleTournament";
@@ -140,26 +140,46 @@ const tmpQuat = new THREE.Quaternion();
 const one = new THREE.Vector3(1, 1, 1);
 let acc = 0;
 
+/**
+ * いま早送りで進めてよいか。早送りがオンでも、人がコインを入れている間（持ち時間を数えている間）と、
+ * 交代の確認を待っている間は、ふつうの速さで進める
+ */
+function fastNow(): boolean {
+  return fastForward() && !fastIdle();
+}
+/** 早送りが効かない場面か（人がコインを入れている間と、交代の確認を待っている間） */
+function fastIdle(): boolean {
+  return (bs.phase === "turn" && isHuman(bs.owner)) || bs.waitingHandoff;
+}
+
 function frame(now: number): void {
   // 時刻が戻ったとき（確認用の renderNow のあとなど）に、経過時間が負にならないようにする
   const dt = Math.max(0, Math.min(0.1, (now - bs.lastFrame) / 1000));
   bs.lastFrame = now;
   // キャラ選択とトーナメント表の間は、物理を止める
   const running = bs.phase !== "select" && bs.phase !== "bracket" && !bs.paused;
+  // 早送りのときは、1 フレームの間に進行を FAST_SPEED 回進める（途中で人の番になったら、そこで止める）
+  let speed = 1;
   if (running) {
     applyKeyTurn(dt);
-    updateCpu(dt);
-    updatePhase(dt);
-    acc += dt;
+    const n = fastNow() ? FAST_SPEED : 1;
+    for (let k = 0; k < n; k++) {
+      if (k > 0 && !fastNow()) break;
+      updateCpu(dt);
+      updatePhase(dt);
+      acc += dt;
+      speed = k + 1;
+    }
   }
-  const animDt = running ? dt : 0;
+  const animDt = running ? dt * speed : 0;
   let steps = 0;
-  while (acc >= STEP * 0.8 && steps < MAX_STEPS_PER_FRAME) {
+  const maxSteps = MAX_STEPS_PER_FRAME * speed;
+  while (acc >= STEP * 0.8 && steps < maxSteps) {
     stepPhysics();
     acc -= STEP;
     steps++;
   }
-  if (steps === MAX_STEPS_PER_FRAME) acc = 0;
+  if (steps === maxSteps) acc = 0;
 
   syncMeshes();
   updateCamera(animDt);
@@ -167,9 +187,10 @@ function frame(now: number): void {
     launchFallTrails();
     bs.screen.update(animDt);
     updateUi();
-    updateOrderBar(dt);
+    updateOrderBar(dt * speed);
   }
   updateTouchPad();
+  setFastIdle(fastIdle());
   updateBand();
   gainTrails.update(animDt);
   renderer.render(scene, camera);
