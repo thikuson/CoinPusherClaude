@@ -1,0 +1,140 @@
+// バトルモードの設定：URL で決まる遊び方（人と CPU の割り当て・デモ・デバッグ・自動対戦）、台の寸法、ルールの数字
+
+export const urlParams = new URLSearchParams(location.search);
+/**
+ * 人と CPU の割り当て（?battle&vs=1C-2C のように「左チーム-右チーム」で書く。数字は人（1P〜4P）、C は CPU）。
+ * 並びは、左右それぞれのチームの 1 人目・2 人目。1 台の端末を交代で使い、最大 4 人で遊べる
+ */
+const LINEUPS = ["1-C", "1-2", "1C-CC", "12-CC", "1C-2C", "12-3C", "1C-23", "12-34"];
+const vsParam = urlParams.get("vs");
+/** いまの割り当て（vs がなければ、これまでの URL（?battle、?battle&mode=doubles）と同じ「1P 対 CPU」「1P・バディ対 CPU・CPU」） */
+export const LINEUP = vsParam && LINEUPS.includes(vsParam) ? vsParam : urlParams.get("mode") === "doubles" ? "1C-CC" : "1-C";
+/** ダブルス（2 対 2）で遊ぶか。false ならシングルス（1 対 1） */
+export const DOUBLES = LINEUP.length > 3;
+/**
+ * 選手の番号ごとの、操作する人の番号（1〜4 が 1P〜4P、0 が CPU）。選手の番号の決まりは teamOf を参照。
+ * デモと自動対戦では、ここに人の番号があっても CPU が動かす（isHuman を参照）
+ */
+export const PLAYERS: number[] = (() => {
+  const [l, r] = LINEUP.split("-");
+  const no = (ch: string) => (ch === "C" ? 0 : Number(ch));
+  const list: number[] = [];
+  for (let k = 0; k < l.length; k++) list.push(no(l[k]), no(r[k]));
+  return list;
+})();
+/** 遊ぶ人の数 */
+export const HUMANS = Math.max(...PLAYERS);
+/**
+ * 調整用の自動対戦（?battle&sim=回数）。CPU 同士の総当たりを、1 組につき「回数 × 左右入れ替えの 2 試合」行い、勝率などを集計する。
+ * 演出（描画・光・音）を省き、物理と進行だけを早回しで進める。&shard=k/m を付けると、m 個に分けた k 番目（0 から）だけを行う
+ * （ブラウザのタブを複数開いて、手分けして回すため）
+ */
+export const SIM_ROUNDS = DOUBLES ? 0 : Math.max(0, Math.floor(Number(urlParams.get("sim") ?? 0) || 0));
+export const SIM = SIM_ROUNDS > 0;
+/** デモ（?battle&demo）。操作は受け付けず（一時停止と音の設定だけは使える）、トーナメントを自動で進める */
+export const DEMO = !SIM && urlParams.has("demo");
+/** デバッグ（?battle&debug）。試合中に数字キーで HP・SP をすぐに変えられる（フリーモードの ?debug と同じ条件で有効にする） */
+export const DEBUG = !SIM && !DEMO && urlParams.has("debug");
+/** 人の番も CPU が動かすか（自動対戦とデモ） */
+export const AUTO_1P = SIM || DEMO;
+
+// ---------------------------------------------------------------
+// 台の寸法（フリーモードの台の 2/3 ほど。コインの大きさは同じ）
+// ---------------------------------------------------------------
+export const TABLE_HALF_W = 4.1; // 台の横幅の半分
+export const FRONT_Z = 3.4; // 台の手前の端（ここから落ちると受け皿へ）
+export const PUSHER_TOP = 0.8; // プッシャー上面の高さ
+const PUSHER_BOTTOM = -0.3; // プッシャーの下面（台に食い込ませて、すき間を作らない）
+export const PUSHER_CENTER_Y = (PUSHER_TOP + PUSHER_BOTTOM) / 2;
+export const PUSHER_HALF_H = (PUSHER_TOP - PUSHER_BOTTOM) / 2;
+export const PUSHER_HALF_D = 2.8; // プッシャーの奥行きの半分
+export const PUSHER_FRONT_MIN = -1.9; // プッシャー前面の位置（いちばん奥）
+export const PUSHER_FRONT_MAX = 0.2; // プッシャー前面の位置（いちばん手前）。手前まで押し出して、縁までのすき間を短くする
+export const PUSHER_PERIOD = 3.0; // プッシャーが 1 往復する秒数
+export const WALL_Z = -4.0; // 奥の壁の前面
+export const WALL_TOP = 5.4; // 奥の壁の上端
+export const COIN_R = 0.42;
+export const COIN_H = 0.08;
+export const MAX_COINS = 500;
+export const STEP = 1 / 60;
+export const MAX_STEPS_PER_FRAME = 3;
+
+// サイド落ち（下の段の左右の手前寄りにある落とし口。ここから落ちたコインはだれの得にもならない）
+export const SIDE_GAP_W = 0.9;
+export const SIDE_GAP_Z0 = 1.0;
+export const SIDE_GAP_Z1 = 2.6;
+// ボーナス物（メダル）を最初に置く位置（最初のコインはここをよけて置く）
+export const BONUS_STARTS = [
+  { x: -1.6, z: 1.9 },
+  { x: 1.6, z: 1.9 },
+  { x: 0, z: 1.2 },
+];
+
+// スクリーン（スロットの代わりにキャラクターを映す）
+export const SCREEN_W = 5.6;
+export const SCREEN_H = 2.8;
+export const SCREEN_Y = 3.15;
+export const HOOD_BOTTOM = 4.85; // 払い出し口（ひさし）の下面の高さ
+export const HOOD_DEPTH = 0.5;
+export const PAYOUT_HALF_W = SCREEN_W / 2 - 0.4;
+
+// ---------------------------------------------------------------
+// バトルのルール（数字は遊びながら調整する）
+// ---------------------------------------------------------------
+export const START_HAND = 40; // 最初の手持ち
+export const MAX_TURNS = 15; // このターン数を終えたら、HP で勝ち負けを決める（ターンの数え方は clock を参照）
+export const TURN_TIME = 30; // 1 ターンの持ち時間（秒）
+// 投入を終えてから相手のターンになるまでの待ち方：投入したコインがすべて止まり、
+// 受け皿へ何も落ちない時間がこの秒数（プッシャーの 1.5 往復分）続いたら、落ちきったとみなす
+// （自分が投入したコインが、相手のターンに落ちて相手の攻撃になってしまわないようにする）
+export const QUIET_TIME = PUSHER_PERIOD * 1.5;
+export const SETTLE_MAX = 15; // 待つ時間の上限（コインが揺れ続けて止まらないときのため）
+export const QUIET_TIME_EMPTY = PUSHER_PERIOD * 4; // 手持ちが 0 枚のときに、何も落ちないまま待つ時間（プッシャー 4 往復分）
+export const SETTLE_MAX_EMPTY = 30; // 手持ちが 0 枚のときの、待つ時間の上限
+export const SETTLE_SPEED = 0.35; // これより遅ければ、コインが止まったとみなす速さ
+export const BASE_DAMAGE = 3; // コイン 1 枚が受け皿に落ちたときのダメージのもと
+// 受け皿に落ちたコインのうち、手持ちに戻る割合（残りは攻撃に使われる）。
+// 0.3 では勝負の 6 割が手持ち切れで決まり、番が多く回る（＝多く投入する）素早いキャラほど不利だったため、0.45 に上げた
+export const RETURN_RATE = 0.45;
+export const GUARD_PER_SLOT = 0.1; // 投入しなかった枠 1 つあたりの、相手の次のターンに受けるダメージの減り方
+// ガードを数える基準の枚数（全キャラ共通）。キャラの上限を基準にすると、上限の多いキャラが
+// 同じ枚数を入れてもガードが多く付き、上限が多いことに欠点がなくなるため、共通の 6 枚にする
+export const GUARD_BASE_DROPS = 6;
+export const COMBO_WINDOW = 1.5; // 前のコインが落ちてから、この秒数の間に次が落ちればコンボが続く
+export const COMBO_BONUS_EVERY = 5; // このコンボごとに、スクリーンからコインのごほうびが降ってくる
+export const COMBO_BONUS_COINS = 2; // コンボのごほうびのコインの枚数
+// 1 ターンに相手へ与えたダメージがこの値に達するごとに、殴られたキャラからコインが 1 枚はじけ飛び、台へ降る
+// （以前はコンボ 5 以上の攻撃 1 回ごとに 1 枚だったが、攻撃力の低いキャラでも手数だけで毎ターン 4 枚奪えたので、ダメージの大きさで決める）
+export const SPILL_DAMAGE = 30;
+export const SPILL_MAX_PER_TURN = 4; // 1 ターンに飛び散るコインの上限（降ったコインでさらに落ちて、止まらなくなるのを防ぐ）
+export const RUSH_COMBO = 10; // このコンボに達すると「コインラッシュ」が起きる（1 ターンに 1 回まで）
+export const RUSH_COINS = 10; // コインラッシュでスクリーンから降るコインの枚数
+export const RUSH_TIME = 6; // コインラッシュ・ラッシュメダルで、プッシャーが速くなる秒数
+export const RUSH_SPEED = 1.6; // そのときのプッシャーの速さ（ふだんの何倍か）
+// ゴールドラッシュターン。このターンになったら、どのキャラも次に自分の番を始めるときに 1 回だけコインが降ってくる
+// （素早いキャラが同じターンに 2 回もらったり、遅いキャラがそのターンに番がなくてもらい損ねたりしないように、1 キャラ 1 回ずつ）
+export const GOLD_TURNS = [5, 10]; // 最大 15 ターンに合わせて、試合の 1/3 と 2/3 のところ
+export const GOLD_TURN_COINS = 8; // ゴールドラッシュターンに降ってくる枚数
+export const BIG_HIT_FROM = 8; // 1 ターンにこの枚数が落ちたら「○ HIT!」の演出をする
+export const BIG_HIT_EVERY = 4; // そのあとは、この枚数ごとに演出する
+export const SP_PER_COIN = 0.5; // 受け皿にコインが 1 枚落ちるごとにたまる SP
+export const SP_MAX = 20; // SP の上限
+export const START_SP = 2; // 最初の SP
+
+/**
+ * 投入した枚数によるダメージの倍率（1 枚で 1.1 倍、6 枚で 2.0 倍）。
+ * 7 枚目からは（上限の多いキャラやスキルのとき）、1 枚ごとに 0.1 倍ずつ増える
+ */
+export function dropMultiplier(n: number): number {
+  const table = [1.0, 1.1, 1.2, 1.35, 1.5, 1.7, 2.0];
+  if (n <= 6) return table[Math.max(0, n)];
+  return 2.0 + (n - 6) * 0.1;
+}
+
+/**
+ * コンボ（続けて受け皿へ落ちた枚数）によるダメージの倍率。2 枚目から 1 枚ごとに 0.05 倍ずつ増え、1.5 倍で止まる
+ * （台が崩れて一度に大量に落ちたときに、1 ターンで勝負がつかないよう上限を設ける）
+ */
+export function comboMultiplier(combo: number): number {
+  return Math.min(1.5, 1 + 0.05 * Math.max(0, combo - 1));
+}

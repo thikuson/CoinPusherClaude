@@ -1,0 +1,184 @@
+// バトルモードの人の操作（マウス・タッチ・キーボード）と、デバッグのキー
+
+import * as THREE from "three";
+import { unlockAudio } from "./sound";
+import { acceptsBoardPointer, createTouchPad } from "./touchPad";
+import { DEBUG, DEMO, HUMANS, PUSHER_TOP, SP_MAX } from "./battleConfig";
+import { alive, bs, controller, isHuman, teamOf, whoLabel } from "./battleState";
+import { AIM_KEY_SPEED, AIM_NUDGE, type Launcher, camera, renderer } from "./battleBoard";
+import { canEndTurn, finishInput, requestDrop, useSkill } from "./battleTurn";
+import { hideHandoff, setPaused, showToast, toggleSound } from "./battleHud";
+
+// ---------------------------------------------------------------
+// 操作（人。1 台の端末を交代で使うので、どの人も同じ操作で、番の人の投入機を動かす）
+//   マウス・タッチ：台の上を指すと投入機がその方向を向き、押すと 1 枚投入
+//   キーボード：↑← / ↓→ で向きを変え、スペース・エンターで投入。E でターン終了、S でスキル
+// ---------------------------------------------------------------
+const raycaster = new THREE.Raycaster();
+const aimPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -PUSHER_TOP);
+const pointer = new THREE.Vector2();
+const hitPoint = new THREE.Vector3();
+
+/**
+ * いま操作している人が向きを変えられる投入機（その人のチームの投入機。なければ null）。
+ * 同じチームの CPU（バディ）が使っている最中は、向きを変えられない
+ */
+function aimLauncher(): Launcher | null {
+  if (!bs.launchers) return null;
+  const c = controller();
+  if (c < 0) return null;
+  const team = teamOf(c);
+  if (bs.owner >= 0 && bs.owner !== c && teamOf(bs.owner) === team && (bs.phase === "turn" || bs.phase === "settle")) return null;
+  return bs.launchers[team];
+}
+
+/** 人の番なら、その人の投入機からコインを 1 枚投入する */
+function humanDrop(): void {
+  if (isHuman(bs.owner)) requestDrop(bs.owner);
+}
+
+/** 人の番なら、その人のスキルを使う */
+export function humanSkill(): void {
+  if (isHuman(bs.owner)) useSkill(bs.owner);
+}
+
+function aimByPointer(ev: PointerEvent): void {
+  const l = aimLauncher();
+  if (!l || bs.koBlend > 0.05) return;
+  pointer.set((ev.clientX / window.innerWidth) * 2 - 1, -(ev.clientY / window.innerHeight) * 2 + 1);
+  raycaster.setFromCamera(pointer, camera);
+  if (!raycaster.ray.intersectPlane(aimPlane, hitPoint)) return;
+  // 右の投入機は、左の投入機を左右に裏返した向きで数える（setAim を参照）
+  const dx = (hitPoint.x - l.pivot.x) * (l.side === 0 ? 1 : -1);
+  const dz = hitPoint.z - l.pivot.z;
+  l.setAim(Math.atan2(-dz, Math.max(dx, 0.01)));
+}
+
+function inputEnabled(): boolean {
+  if (DEMO) return false; // デモでは、マウス・タッチの操作を受け付けない
+  return bs.phase !== "select" && bs.phase !== "bracket" && bs.phase !== "over" && !bs.paused;
+}
+
+// スマホ・タブレットでは、台のタップ・なぞりでは操作せず、画面の「↑」「↓」「投入」ボタンで操作する（touchPad.ts）
+renderer.domElement.addEventListener("pointerdown", (ev) => {
+  unlockAudio();
+  if (!inputEnabled() || !acceptsBoardPointer(ev)) return;
+  aimByPointer(ev);
+  humanDrop();
+});
+window.addEventListener("pointermove", (ev) => {
+  if (inputEnabled() && acceptsBoardPointer(ev)) aimByPointer(ev);
+});
+
+export const keys = new Set<string>();
+const KEY_TURN: Record<string, number> = { ArrowUp: 1, ArrowLeft: 1, ArrowDown: -1, ArrowRight: -1 };
+const HANDLED_KEYS = new Set(["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space", "Enter", "NumpadEnter"]);
+window.addEventListener("keydown", (ev) => {
+  if (bs.phase === "select" || bs.phase === "bracket" || bs.phase === "over") return;
+  if (ev.code === "KeyP") {
+    if (!ev.repeat) setPaused(!bs.paused);
+    return;
+  }
+  if (ev.code === "KeyM") {
+    unlockAudio();
+    if (!ev.repeat) toggleSound();
+    return;
+  }
+  // デモでは、一時停止と音のキーだけを受け付ける（矢印キーなどでページが動かないようにだけしておく）
+  if (bs.paused || DEMO) {
+    if (HANDLED_KEYS.has(ev.code)) ev.preventDefault();
+    unlockAudio();
+    return;
+  }
+  unlockAudio();
+  // 交代の確認：スペース・エンターで開始する（そのキーでは、コインを投入しない）
+  if (bs.waitingHandoff && (ev.code === "Space" || ev.code === "Enter" || ev.code === "NumpadEnter")) {
+    ev.preventDefault();
+    if (!ev.repeat) hideHandoff();
+    return;
+  }
+  // デバッグ：確かめるまでに時間のかかる状態を、数字キーですぐに作る（1：全員の HP を 20、2：全員の SP を最大）
+  if (DEBUG && /^(Digit|Numpad)[12]$/.test(ev.code)) {
+    if (!ev.repeat) debugKey(ev.code.slice(-1) === "1" ? "hp" : "sp");
+    return;
+  }
+  if (ev.code === "KeyE") {
+    if (!ev.repeat && canEndTurn()) finishInput("end");
+    return;
+  }
+  if (ev.code === "KeyS") {
+    if (!ev.repeat) humanSkill();
+    return;
+  }
+  if (!HANDLED_KEYS.has(ev.code)) return;
+  ev.preventDefault();
+  if (ev.repeat) return;
+  keys.add(ev.code);
+  const turn = KEY_TURN[ev.code];
+  const l = aimLauncher();
+  if (turn && l) l.setAim(l.targetAim + turn * AIM_NUDGE);
+  if (ev.code === "Space" || ev.code === "Enter" || ev.code === "NumpadEnter") humanDrop();
+});
+window.addEventListener("keyup", (ev) => keys.delete(ev.code));
+window.addEventListener("blur", () => keys.clear());
+
+const DEBUG_HP = 20; // デバッグの 1 キーで、全員の HP をこの値にする
+/** デバッグ用の数字キーの処理。戦える選手の全員（ダブルスでは 4 人）を対象にする */
+function debugKey(kind: "hp" | "sp"): void {
+  // 勝負がついたあと（KO の演出の途中も含む）は変えない。キーの受け付けでも止めているが、念のためここでも確かめる
+  if (bs.phase === "over" || !bs.fighters) return;
+  for (const f of bs.fighters) {
+    if (!alive(f.idx)) continue;
+    if (kind === "hp") {
+      // 早く決着をつけるためなので、HP が 20 より少ないときは増やさない
+      f.hp = Math.min(f.hp, DEBUG_HP);
+      bs.screen.setHp(f.idx, f.hp);
+    } else {
+      f.sp = SP_MAX;
+    }
+  }
+  // 上と下の段の表示（HP・SP のバー、「SP」の光、スキルのボタン）は、updateUi が次のフレームで変化を見つけて描き直す
+  showToast(kind === "hp" ? `デバッグ：全員の HP を ${DEBUG_HP} にしました` : "デバッグ：全員の SP を最大にしました");
+}
+
+// スマホ・タブレット用の「↑」「↓」「投入」ボタン（タッチ操作の端末だけに出す。PC では style.css で隠す）。
+// 試合の間だけ出す（キャラ選択・トーナメント表の間は隠す。updateTouchPad を参照）
+const touchPadEl = DEMO
+  ? null
+  : createTouchPad({
+      keys,
+      enabled: inputEnabled,
+      nudge: (dir) => {
+        const l = aimLauncher();
+        if (l) l.setAim(l.targetAim + dir * AIM_NUDGE);
+      },
+      drop: humanDrop,
+      onPress: unlockAudio,
+    });
+/** 操作ボタンの表示を、いまの段階に合わせる（毎フレーム） */
+export function updateTouchPad(): void {
+  if (!touchPadEl) return;
+  touchPadEl.classList.toggle("hidden", bs.phase === "select" || bs.phase === "bracket" || bs.phase === "over");
+  // 人の番でないときは、押せないことがわかるよう暗くする
+  touchPadEl.classList.toggle("idle", !(bs.phase === "turn" && isHuman(bs.owner) && !bs.paused));
+  // 人が 2 人以上のときは、いま操作している人の番号を「投入」に添え、そのチームの色にする
+  if (HUMANS > 1) {
+    const c = controller();
+    const label = c >= 0 ? `${whoLabel(c)} 投入` : "投入";
+    const drop = touchPadEl.querySelector<HTMLElement>(".drop")!;
+    if (drop.textContent !== label) drop.textContent = label;
+    touchPadEl.classList.toggle("team1", c >= 0 && teamOf(c) === 1);
+  }
+}
+// 画面のボタンにフォーカスを残さない（スペースキーで投入したときに、ボタンまで押されないように）
+document.addEventListener("pointerdown", (ev) => {
+  if ((ev.target as Element | null)?.closest?.("button")) ev.preventDefault();
+});
+
+export function applyKeyTurn(dt: number): void {
+  const up = keys.has("ArrowUp") || keys.has("ArrowLeft");
+  const down = keys.has("ArrowDown") || keys.has("ArrowRight");
+  const dir = (up ? 1 : 0) - (down ? 1 : 0);
+  const l = dir !== 0 ? aimLauncher() : null;
+  if (l) l.setAim(l.targetAim + dir * AIM_KEY_SPEED * dt);
+}

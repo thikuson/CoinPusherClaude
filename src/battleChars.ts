@@ -7,7 +7,7 @@
 
 export type CharId = "dog" | "cat" | "tanuki" | "fox" | "panda" | "rabbit" | "koala" | "penguin";
 
-/** スキルの効果の種類（battle.ts で効果を起こす） */
+/** スキルの効果の種類（battleTurn.ts で効果を起こす） */
 export type SkillEffect =
   | "maxDrops10" // このターン、投入できるコインが最大 10 枚になる
   | "speedMedals" // このターン、スクリーンから素早さアップと素早さダウンのメダルが落ちてくる

@@ -607,13 +607,40 @@ URL の末尾を `?battle&debug`（ダブルスは `?battle&mode=doubles&debug`�
 - `src/update.ts`：新しい版が公開されたかを確かめ、起動したときなら読み込み直して最新にする
 - `src/fullscreen.ts`：スマホ・タブレットで、最初のタップで全画面にする（切り替えボタンも作る）
 - `public/manifest.webmanifest`・`public/icon-*.png`・`public/apple-touch-icon.png`：ホーム画面に追加したときの名前・表示のしかた・アイコン
-- `src/main.ts`：フリーモードとメニュー画面。台・プッシャー・コインの物理と描画、操作、得点の処理、スクリーンとランプの配置、払い出し、チェッカー・ボーナス物・サイド落ち
+- `src/main.ts`：フリーモードとメニュー画面の入り口（起動と毎フレームの処理）。フリーモードは次のファイルに分けている
+  - `src/freeConfig.ts`：動作モード（`?debug`・`?demo`）、台の寸法、ボーナス物などの数字
+  - `src/freeState.ts`：遊びの状態（手持ち・獲得・フィーバーの残りなど、いくつものファイルから読み書きするもの）
+  - `src/freeBoard.ts`：描画の準備、物理世界、台・壁・チェッカー・スクリーン・ランプ・プッシャー
+  - `src/freeBonus.ts`：ボーナス物（宝箱・ボール・フィギュア・コインの束・王冠）
+  - `src/freeLauncher.ts`：コインと投入機
+  - `src/freeScore.ts`：手持ち・獲得・台の上・サイド落ちの表示
+  - `src/freeInput.ts`：マウス・キーボードの操作と、デモモードの自動操作
+  - `src/freePayout.ts`：チェッカーのツメ、スロット・JP 抽選との連携、払い出し、獲得の光の演出
+  - `src/freeSweep.ts`：ゴールドラッシュ・ビッグウェーブ・ゴッド・ストーム
+  - `src/freeStage.ts`：レベル（ステージ）、フィーバー、王冠、サイドのふた
+  - `src/freeHud.ts`：画面左の情報、左下の操作ボタン（保存・一時停止・音）、ゴールドラッシュと目押しのボタン
+  - `src/freeSave.ts`：保存と、タイトル画面（はじめから・つづきから）
+  - `src/freeEnd.ts`：コンティニュー・ゲームオーバー・クリア
+  - `src/freePhysics.ts`：物理の 1 ステップ
 - `src/coinTexture.ts`：コインの表・裏・縁の模様（Canvas で描いて作る）
 - `src/slot.ts`：スクリーンに映すスロットの抽選・リールの動き・画面の描画
 - `src/jackpot.ts`：JP 抽選のクルーン（回る皿と玉の物理、穴の判定）
 - `src/gainTrails.ts`：コインを獲得したときの光の軌跡の演出
 - `src/sound.ts`：効果音（Web Audio で合成）
-- `src/battle.ts`：バトルモード（小さい台・左右の投入機・ターンの進行・ダメージとスキル・CPU の動き・トーナメント・残り時間の時計・KO のカメラ・画面の表示）
+- `src/battle.ts`：バトルモードの入り口（起動と毎フレームの処理）。バトルモードは次のファイルに分けている
+  - `src/battleConfig.ts`：URL で決まる遊び方（人と CPU の割り当て・デモ・デバッグ・自動対戦）、台の寸法、ルールの数字
+  - `src/battleState.ts`：試合の状態（手番・HP・コンボなど、いくつものファイルから読み書きするもの）と、選手やダメージの計算
+  - `src/battleBoard.ts`：描画の準備、物理世界、台・スクリーン・プッシャー・コイン・メダル・投入機
+  - `src/battlePhysics.ts`：物理の 1 ステップ（プッシャーを動かし、払い出しやメダルを落とし、落ちたコインを調べる）
+  - `src/battleTurn.ts`：試合の進行（コインやメダルが落ちたとき・攻撃とダメージ・スキル・順番のゲージ・ターンの切り替え）
+  - `src/battleCpu.ts`：CPU の動き
+  - `src/battleInput.ts`：人の操作（マウス・タッチ・キーボード）と、デバッグのキー
+  - `src/battleHud.ts`：画面の表示（順番の線・スマホの帯・上下の枠・残り時間の時計・お知らせ・一時停止と音）と、KO のカメラ
+  - `src/battleTournament.ts`：トーナメント（組み合わせ・表の演出・VS の画面）とデモの進め方
+  - `src/battleCeremony.ts`：優勝の表彰の画面
+  - `src/battleMatch.ts`：試合の準備と、勝負の終わり（結果の画面）
+  - `src/battleSelect.ts`：キャラクター選択
+  - `src/battleSim.ts`：調整用の自動対戦
 - `src/battleChars.ts`：バトルモードのキャラの能力・スキルの設定と、ドット絵（色違いのシャドウも）
 - `src/battleScreen.ts`：バトルモードのスクリーンに映すキャラ・HP のバー・攻撃と KO（スローモーション）の演出
 - `src/style.css`：画面上の表示（手持ち枚数など）

@@ -6,7 +6,7 @@
 // ダメージの数字が飛び出して HP のバーが減る。スキルを使ったときは技名を大きく出す。
 // キャンバスに描いて、3D のスクリーンに貼るテクスチャとして使う
 //
-// キャラの番号は battle.ts の選手の番号と同じ（0：1P、1：敵の 1 人目、2：バディ、3：敵の 2 人目）。
+// キャラの番号は battleState.ts の選手の番号と同じ（0：1P、1：敵の 1 人目、2：バディ、3：敵の 2 人目）。
 // 偶数が左のチーム、奇数が右のチーム
 import * as THREE from "three";
 import { type CharDef, type CharId, type Pose, getSprite, SPRITE_W, SPRITE_H } from "./battleChars";
@@ -209,9 +209,9 @@ export class BattleScreen {
   private slowLeft = 0; // スローモーションの残り時間（実際の秒数）
   // ダブルスで手前のキャラが倒れ、後ろのキャラが残っているときに、前後の立ち位置を入れ替える進み具合（チームごとに 0〜1）
   private readonly swap = [0, 0];
-  /** とどめの攻撃が動き出す前に呼ぶ（battle.ts で、カメラをスクリーンへ寄せ始める） */
+  /** とどめの攻撃が動き出す前に呼ぶ（battleMatch.ts で、カメラをスクリーンへ寄せ始める） */
   onFinisher: ((target: number) => void) | null = null;
-  /** 勝ったあとの花火が開いたときに呼ぶ（battle.ts で音を鳴らす） */
+  /** 勝ったあとの花火が開いたときに呼ぶ（battleMatch.ts で音を鳴らす） */
   onFirework: (() => void) | null = null;
   private winBlend = 0; // 勝ったキャラが真ん中へ出てくる進み具合（0〜1。「YOU WIN」などが出てから進める）
   private fireworkTimer = 0;
