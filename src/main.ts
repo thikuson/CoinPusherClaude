@@ -3306,7 +3306,28 @@ function showTitle(): void {
       `保存日時 ${d.toLocaleString("ja-JP")}<br>` +
       `手持ち ${data.credit} 枚・獲得 ${data.won} 枚・LEVEL ${levelOf(data.sweepCount)}`;
   }
-  // メニュー：フリーモード（はじめから・つづきから）と、バトルモード（CPU との対戦）
+  // バトルモードの組み合わせのボタン。1 回押すだけで始められるよう、全部の組み合わせを表に並べる
+  // （行が人数、列がシングルスとダブルス。シングルスは 3 人以上の組み合わせがないので空ける）。
+  // シングルスとダブルスは、文字で見分けなくてよいよう、ボタンと列の見出しの色を分ける。
+  // ボタンの中に、2 つのチームの札（人は「1P」〜「4P」をチームの色で、CPU は灰色）を VS で分けて並べ、
+  // だれがどちらのチームで、CPU が何人いるかを、ひと目でわかるようにする。
+  // どの組み合わせも 8 組のトーナメントで、人のいるチームがそれぞれ 1 組として出場する（人どうしは、表で当たれば戦う）
+  const chip = (ch: string, team: 0 | 1) => (ch === "C" ? `<i class="chip cpu">CPU</i>` : `<i class="chip t${team}">${ch}P</i>`);
+  const lineup = (vs: string) => {
+    const [l, r] = vs.split("-");
+    const kind = l.length > 1 ? "doubles" : "singles";
+    return (
+      `<button class="lineup ${kind}" data-vs="${vs}">` +
+      `<span class="side">${[...l].map((c) => chip(c, 0)).join("")}</span><span class="vs">VS</span>` +
+      `<span class="side">${[...r].map((c) => chip(c, 1)).join("")}</span></button>`
+    );
+  };
+  // 1 行：人数・シングルスの欄・ダブルスの欄（ダブルスは 1 つの欄に 2 つまで縦に積む）
+  const row = (n: number, singles: string[], doubles: string[]) =>
+    `<span class="people r${n}">${n} 人</span>` +
+    `<div class="cell singles r${n}">${singles.map(lineup).join("")}</div>` +
+    `<div class="cell doubles r${n}">${doubles.map(lineup).join("")}</div>`;
+  // メニュー：フリーモード（はじめから・つづきから）と、バトルモード（1〜4 人で出るトーナメント）
   title.innerHTML =
     `<h1>コイン落とし</h1>` +
     `<div class="modes">` +
@@ -3321,21 +3342,22 @@ function showTitle(): void {
     `</section>` +
     `<section class="mode battle">` +
     `<h2>バトルモード</h2>` +
-    `<p class="desc">素早さで決まる順番にコインを落として、CPU のキャラクターと戦おう</p>` +
-    `<div class="buttons">` +
-    `<button id="battleGame">シングルス<small>1 対 1</small></button>` +
-    `<button id="battleDoubles">ダブルス<small>2 対 2</small></button>` +
+    `<p class="desc">素早さで決まる順番にコインを落として戦おう。1 台を交代で使えば 4 人まで遊べる</p>` +
+    `<div class="lineupGrid">` +
+    `<span></span><span class="colHead singles">シングルス</span><span class="colHead doubles">ダブルス</span>` +
+    row(1, ["1-C"], ["1C-CC"]) +
+    row(2, ["1-2"], ["12-CC", "1C-2C"]) +
+    row(3, [], ["12-3C", "1C-23"]) +
+    row(4, [], ["12-34"]) +
     `</div>` +
     `</section>` +
     `</div>`;
   document.body.appendChild(title);
-  // バトルモードは台の作りが違うので、URL に ?battle を付けて読み込み直す（entry.ts で振り分ける）
-  title.querySelector("#battleGame")!.addEventListener("click", () => {
-    location.href = `${location.pathname}?battle`;
-  });
-  // ダブルス（1P とバディの 2 人組で、CPU の 2 人組と戦う）
-  title.querySelector("#battleDoubles")!.addEventListener("click", () => {
-    location.href = `${location.pathname}?battle&mode=doubles`;
+  // バトルモードは台の作りが違うので、URL に ?battle と組み合わせ（&vs=左-右）を付けて読み込み直す（entry.ts で振り分ける）
+  title.querySelectorAll<HTMLButtonElement>(".lineup").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      location.href = `${location.pathname}?battle&vs=${btn.dataset.vs}`;
+    });
   });
   const start = (load: boolean) => {
     unlockAudio();

@@ -49,8 +49,29 @@ import { createFullscreenButton } from "./fullscreen";
 import { acceptsBoardPointer, createTouchPad, usesTouchPad } from "./touchPad";
 
 const urlParams = new URLSearchParams(location.search);
+/**
+ * 人と CPU の割り当て（?battle&vs=1C-2C のように「左チーム-右チーム」で書く。数字は人（1P〜4P）、C は CPU）。
+ * 並びは、左右それぞれのチームの 1 人目・2 人目。1 台の端末を交代で使い、最大 4 人で遊べる
+ */
+const LINEUPS = ["1-C", "1-2", "1C-CC", "12-CC", "1C-2C", "12-3C", "1C-23", "12-34"];
+const vsParam = urlParams.get("vs");
+/** いまの割り当て（vs がなければ、これまでの URL（?battle、?battle&mode=doubles）と同じ「1P 対 CPU」「1P・バディ対 CPU・CPU」） */
+const LINEUP = vsParam && LINEUPS.includes(vsParam) ? vsParam : urlParams.get("mode") === "doubles" ? "1C-CC" : "1-C";
 /** ダブルス（2 対 2）で遊ぶか。false ならシングルス（1 対 1） */
-const DOUBLES = urlParams.get("mode") === "doubles";
+const DOUBLES = LINEUP.length > 3;
+/**
+ * 選手の番号ごとの、操作する人の番号（1〜4 が 1P〜4P、0 が CPU）。選手の番号の決まりは teamOf を参照。
+ * デモと自動対戦では、ここに人の番号があっても CPU が動かす（isHuman を参照）
+ */
+const PLAYERS: number[] = (() => {
+  const [l, r] = LINEUP.split("-");
+  const no = (ch: string) => (ch === "C" ? 0 : Number(ch));
+  const list: number[] = [];
+  for (let k = 0; k < l.length; k++) list.push(no(l[k]), no(r[k]));
+  return list;
+})();
+/** 遊ぶ人の数 */
+const HUMANS = Math.max(...PLAYERS);
 /**
  * 調整用の自動対戦（?battle&sim=回数）。CPU 同士の総当たりを、1 組につき「回数 × 左右入れ替えの 2 試合」行い、勝率などを集計する。
  * 演出（描画・光・音）を省き、物理と進行だけを早回しで進める。&shard=k/m を付けると、m 個に分けた k 番目（0 から）だけを行う
@@ -62,8 +83,59 @@ const SIM = SIM_ROUNDS > 0;
 const DEMO = !SIM && urlParams.has("demo");
 /** デバッグ（?battle&debug）。試合中に数字キーで HP・SP をすぐに変えられる（フリーモードの ?debug と同じ条件で有効にする） */
 const DEBUG = !SIM && !DEMO && urlParams.has("debug");
-/** 1P の番も CPU が動かすか（自動対戦とデモ） */
+/** 人の番も CPU が動かすか（自動対戦とデモ） */
 const AUTO_1P = SIM || DEMO;
+/**
+ * いまの試合の、選手の番号ごとの操作する人の番号（1〜4 が 1P〜4P、0 が CPU）。
+ * トーナメントでは、試合ごとに戦う 2 組が変わるので、試合を始めるときに決め直す（setMatchPlayers）
+ */
+let matchPlayers: number[] = [0, 0, 0, 0];
+
+/** その選手を人が動かすか（false なら CPU が動かす。自動対戦とデモでは、いつも CPU） */
+function isHuman(i: number): boolean {
+  return !AUTO_1P && i >= 0 && (matchPlayers[i] ?? 0) > 0;
+}
+
+/** 札の決まり：人は「1P」〜「4P」、人が 1 人だけのときの味方の CPU は「バディ」、ほかは「CPU」 */
+function labelOf(p: number, team: number): string {
+  if (p > 0) return `${p}P`;
+  if (team === 0 && HUMANS === 1) return "バディ";
+  return "CPU";
+}
+
+/** いまの試合の、選手の札（デモでも、割り当てのとおりに出す） */
+function whoLabel(i: number): string {
+  return labelOf(matchPlayers[i] ?? 0, i % 2);
+}
+
+/** URL の割り当ての、選手の札（キャラ選択で使う） */
+function lineupLabel(i: number): string {
+  return labelOf(PLAYERS[i] ?? 0, i % 2);
+}
+
+/** そのチームの選手の番号（試合の前でも使えるよう、割り当てから求める） */
+function slotsOf(team: 0 | 1): number[] {
+  return PLAYERS.map((_, i) => i).filter((i) => i % 2 === team);
+}
+
+/** VS の画面に出す、いまの試合のチームの札（例：「1P」「1P ＆ バディ」「2P ＆ CPU」。人がいないチームは「CPU」） */
+function entryWho(team: 0 | 1): string {
+  const ids = slotsOf(team);
+  if (ids.every((i) => matchPlayers[i] === 0)) return "CPU";
+  return ids.map(whoLabel).join(" ＆ ");
+}
+
+/** 人の番号の並びから、組の呼び方を作る（例：「1P」「1P・2P」「2P チーム」（CPU と組んでいるとき）。人がいなければ「CPU」） */
+function playersLabel(ps: number[]): string {
+  const hs = ps.filter((p) => p > 0).map((p) => `${p}P`);
+  if (hs.length === 0) return "CPU";
+  return hs.join("・") + (hs.length < ps.length ? " チーム" : "");
+}
+
+/** 勝ち負けの表示に使う、いまの試合のチームの呼び方 */
+function teamLabel(team: 0 | 1): string {
+  return playersLabel(slotsOf(team).map((i) => matchPlayers[i]));
+}
 
 /** チーム（0：1P の側、1：敵の側） */
 type TeamNo = 0 | 1;
@@ -972,7 +1044,11 @@ let clock = 0;
 let nextOwner = 0; // 次の手番のキャラ（順番のゲージで決める）
 let prevOwner = -1; // 前の手番のキャラ（続けて番が回ってきたかを調べる）
 let owner = -1; // 受け皿に落ちたコインで攻撃するキャラ（ターンの切り替わりの表示中は、前のターンのキャラのまま）
-let selectedTarget = -1; // 1P が枠をクリックして選んだ攻撃の相手（-1 なら選んでいない＝ランダム）
+// 人が枠をクリックして選んだ攻撃の相手（選手の番号ごと。-1 なら選んでいない＝ランダム）
+const chosenTarget = [-1, -1, -1, -1];
+let lastHuman = -1; // いちばん最近に番が回ってきた人の選手（CPU の番の間も、この人が向きや攻撃の相手を変えられる）
+let handoffFrom = -1; // 最後に番を終えた人の選手（交代の確認を出すかを決める。-1 なら試合の始め）
+let waitingHandoff = false; // 交代の確認（「2P の番です　タップで開始」）を出して、押されるのを待っているか
 let turnTarget = -1; // この手番の攻撃の相手（選んでいないときに、手番の始めにくじで決める）
 let phaseTime = 0; // いまの段階に入ってからの秒数
 let turnLeft = TURN_TIME; // ターンの残り秒数
@@ -983,8 +1059,21 @@ let maxDrops = 6; // このターンに投入できる上限（キャラの上�
  * 結果の画面の成績と、調整用の自動対戦の集計に使う。試合を始めるときに 0 に戻す
  */
 const stats = { put: [0, 0, 0, 0], won: [0, 0, 0, 0], maxCombo: [0, 0, 0, 0], side: [0, 0, 0, 0], skill: [0, 0, 0, 0], dmg: [0, 0, 0, 0] };
-/** 大会を通した 1P チームの成績（優勝の表彰の画面に出す。大会を始めるときに 0 に戻す） */
-const tourStats = { dmg: 0, maxCombo: 0, put: 0, won: 0, side: 0, skill: 0, ko: 0 };
+/** 大会を通した成績（1 つの組の分） */
+interface TourStat {
+  dmg: number;
+  maxCombo: number;
+  put: number;
+  won: number;
+  side: number;
+  skill: number;
+  ko: number;
+}
+/** 大会を通した人の組ごとの成績（entrants の番号ごと。優勝の表彰の画面に出す。大会を作るときに空にする） */
+const tourStats = new Map<number, TourStat>();
+function newTourStat(): TourStat {
+  return { dmg: 0, maxCombo: 0, put: 0, won: 0, side: 0, skill: 0, ko: 0 };
+}
 let combo = 0; // いまのコンボ数（前のコインから COMBO_WINDOW 秒以内に落ち続けた枚数）
 let comboTimer = 0; // コンボが途切れるまでの残り秒数
 let skillUsed = false; // このターンにスキルを使ったか
@@ -1037,13 +1126,41 @@ function membersOf(team: TeamNo): number[] {
 }
 
 /**
- * 攻撃の相手を決める。1P は枠で選んだ相手（倒れていればもう 1 人）、それ以外は手番の始めにくじで決めた相手。
+ * いま操作している人の選手（番の人。CPU の番の間は、いちばん最近に番が回ってきた人。
+ * まだだれにも番が回っていなければ 1P。人がいなければ -1）。
+ * 投入機の向き・攻撃の相手の選択・スキルのボタンの表示は、この人のものになる
+ */
+function controller(): number {
+  const h = turnHolder();
+  if (isHuman(h)) return h;
+  if (lastHuman >= 0) return lastHuman;
+  return fighters ? fighters.findIndex((f) => isHuman(f.idx)) : -1;
+}
+
+/** いま操作している人が選んでいる攻撃の相手（-1 なら選んでいない） */
+function selectedTarget(): number {
+  const c = controller();
+  return c >= 0 ? chosenTarget[c] : -1;
+}
+
+/** 倒れた選手を、攻撃の相手に選んでいた人の選択から外す */
+function forgetTarget(i: number): void {
+  for (let k = 0; k < chosenTarget.length; k++) if (chosenTarget[k] === i) chosenTarget[k] = -1;
+}
+
+/** そのチームの、人の選手の番号 */
+function humansOf(team: TeamNo): number[] {
+  return membersOf(team).filter(isHuman);
+}
+
+/**
+ * 攻撃の相手を決める。人は枠で選んだ相手（倒れていればもう 1 人）、CPU は手番の始めにくじで決めた相手。
  * その相手が倒れていたら、まだ戦える敵から選び直す（いなければ -1）
  */
 function pickTarget(att: number): number {
   const foes = aliveOf(otherTeam(teamOf(att)));
   if (foes.length === 0) return -1;
-  if (att === 0 && foes.includes(selectedTarget)) return selectedTarget;
+  if (isHuman(att) && foes.includes(chosenTarget[att])) return chosenTarget[att];
   if (!foes.includes(turnTarget)) turnTarget = foes[Math.floor(Math.random() * foes.length)];
   return turnTarget;
 }
@@ -1121,7 +1238,7 @@ function applyDamage(side: number, n: number): void {
       screen.ko(side, false);
       koHold = KO_CAM_TIME_SUB;
       showToast(`${f.char.name}が K.O.！`);
-      if (selectedTarget === side) selectedTarget = -1;
+      forgetTarget(side);
       return;
     }
     screen.ko(side, true);
@@ -1138,7 +1255,7 @@ function knockOutByEmpty(i: number): boolean {
   screen.ko(i, false);
   playKo();
   showToast(`${f.char.name}は手持ちが尽きて、ダウン`);
-  if (selectedTarget === i) selectedTarget = -1;
+  forgetTarget(i);
   if (aliveOf(f.team).length > 0) return false;
   const names = membersOf(f.team).map((k) => fighters[k].char.name).join("・");
   endGame(otherTeam(f.team), `決まり手：手持ち 0 枚（${names}が全員ダウン）`);
@@ -1488,28 +1605,43 @@ function guardFor(n: number): number {
   return Math.max(0, GUARD_BASE_DROPS - n) * GUARD_PER_SLOT;
 }
 
+/** 投了するチーム（いま操作している人のチーム。人がいなければ -1） */
+function resignTeam(): TeamNo | -1 {
+  const c = controller();
+  return c >= 0 ? teamOf(c) : -1;
+}
+
 /**
- * 投了できるか：1P の番で、手持ちのコインが 0 枚のときだけ（何もできずに待つしかないため）。
- * 押し間違えないよう、手持ちがあるときはボタン自体を出さない
+ * 投了できるか：いま操作している人のチームの人が、全員「ダウン」か「手持ちが 0 枚」のときだけ
+ * （何もできずに待つしかないため）。手持ちが 0 枚の人がいるときは、その人の番のときだけ。
+ * 同じチームに人が 2 人いるときは、もう 1 人がまだ戦えるなら投了できない（1 人の判断でチームの負けにしない）。
+ * 押し間違えないよう、投了できないときはボタン自体を出さない
  */
 function canResign(): boolean {
   if (DEMO) return false; // デモでは投了しない（CPU が最後まで戦う）
   if (paused || (phase !== "turn" && phase !== "settle")) return false;
-  // ダブルスで 1P が先に倒れたときは、バディの戦いを見守るか、投了して終えるかを選べる
-  if (fighters[0].down) return true;
-  return owner === 0 && fighters[0].hand - launchers[0].pending <= 0;
+  const team = resignTeam();
+  if (team === -1) return false;
+  const hs = humansOf(team);
+  // ダブルスで人が全員先に倒れたときは、バディの戦いを見守るか、投了して終えるかを選べる
+  if (hs.every((i) => fighters[i].down)) return true;
+  const empty = (i: number) => fighters[i].down || fighters[i].hand - (owner === i ? launchers[teamOf(i)].pending : 0) <= 0;
+  return hs.includes(owner) && hs.every(empty);
 }
 
 function resign(): void {
   if (!canResign()) return;
   // ダブルスでも、投了するとチームの負けになる
-  const why = fighters[0].down ? "がダウンし" : "の手持ちが 0 枚で";
-  endGame(1, `決まり手：投了（${fighters[0].char.name}${why}、投了）`, 1);
+  const team = resignTeam() as TeamNo;
+  const hs = humansOf(team);
+  const names = hs.map((i) => fighters[i].char.name).join("・");
+  const why = hs.every((i) => fighters[i].down) ? "がダウンし" : "の手持ちが 0 枚で";
+  endGame(otherTeam(team), `決まり手：投了（${names}${why}、投了）`, 1);
 }
 
-/** ターン終了ボタン（1 枚以上投入した後だけ押せる） */
+/** ターン終了ボタン（人の番で、1 枚以上投入した後だけ押せる） */
 function canEndTurn(): boolean {
-  return !DEMO && phase === "turn" && owner === 0 && drops >= 1 && !paused;
+  return !DEMO && phase === "turn" && isHuman(owner) && drops >= 1 && !paused;
 }
 
 // ---------------------------------------------------------------
@@ -1741,15 +1873,58 @@ function showTurnBanner(): void {
   const side = nextOwner;
   const gold = goldDue(side);
   const again = prevOwner === side ? "（連続！）" : "";
-  // ダブルスでは、だれの番かを名前で出す
-  let name = side === 0 ? "あなた" : "CPU ";
-  if (DOUBLES && side !== 0) name = teamOf(side) === 0 ? `バディ（${fighters[side].char.name}）` : `敵の${fighters[side].char.name}`;
-  const who = `${name}のターン` + again + (gold ? "　★ゴールドラッシュ★" : "");
+  const who = `${turnName(side)}のターン` + again + (gold ? "　★ゴールドラッシュ★" : "");
   screen.turn = turnNumber();
   // だれの番かは画面の帯（showBanner）で出すので、スクリーンには文字を出さない
   showBanner(`TURN ${turnNumber()}`, who, teamOf(side));
   playTurn();
+  // 人が 2 人以上のときは、操作する人が変わる番で止めて、端末を渡してもらう（同じ人が続く番と、CPU の番では止めない）
+  if (isHuman(side) && HUMANS > 1 && side !== handoffFrom) showHandoff(side);
 }
+
+/** 帯に出す、番の選手の呼び方 */
+function turnName(side: number): string {
+  const name = fighters[side].char.name;
+  // 人が 1 人だけのトーナメント：これまでどおり「あなた」「CPU」、ダブルスは「バディ（○○）」「敵の○○」
+  if (HUMANS === 1) {
+    if (side === 0) return "あなた";
+    if (!DOUBLES) return "CPU ";
+    return teamOf(side) === 0 ? `バディ（${name}）` : `敵の${name}`;
+  }
+  // 人が 2 人以上：「1P（○○）」「CPU（○○）」
+  const label = matchPlayers[side] > 0 ? `${matchPlayers[side]}P` : "CPU";
+  return `${label}（${name}）`;
+}
+
+// 交代の確認（人が 2 人以上のとき）。「2P の番です」と出し、押されてから持ち時間を数え始める
+const handoffEl = document.createElement("div");
+handoffEl.id = "handoff";
+document.body.appendChild(handoffEl);
+
+function showHandoff(side: number): void {
+  waitingHandoff = true;
+  // 帯（「TURN n／○○のターン」）と重ならないよう、帯は消して、ターン数もこちらに出す
+  hideBanner();
+  const hint = usesTouchPad() ? "タップして開始" : "クリック（またはスペースキー）で開始";
+  handoffEl.innerHTML =
+    `<div class="box"><div class="turn">TURN ${turnNumber()}</div><div class="who">${matchPlayers[side]}P の番です</div>` +
+    `<div class="name">${fighters[side].char.name}</div>` +
+    `<div class="hint">${hint}</div></div>`;
+  handoffEl.className = `on side${teamOf(side)}`;
+}
+
+function hideHandoff(): void {
+  waitingHandoff = false;
+  handoffEl.className = "";
+}
+
+// 押されたら開始する（押した指で、そのままコインを投入しないよう、pointerdown を止める）
+handoffEl.addEventListener("pointerdown", (ev) => {
+  ev.preventDefault();
+  ev.stopPropagation();
+  unlockAudio();
+  if (!paused) hideHandoff();
+});
 
 /** 手番を始める */
 function startTurn(): void {
@@ -1794,8 +1969,11 @@ function startTurn(): void {
     screen.showCutIn(owner, "ゴールドラッシュ！", `🪙×${GOLD_TURN_COINS}`);
     playJackpot();
   }
-  // 1P の番も、自動対戦とデモでは CPU が動かす
-  if (owner !== 0 || AUTO_1P) cpuBegin();
+  // 人の番なら、その人が操作する（自動対戦とデモでは、人の番も CPU が動かす）
+  if (isHuman(owner)) {
+    lastHuman = owner;
+    handoffFrom = owner;
+  } else cpuBegin();
 }
 
 /** 手番を終える（コインが落ちきったとき） */
@@ -1905,7 +2083,8 @@ function updatePhase(dt: number): void {
       break;
     }
     case "banner":
-      if (phaseTime > 1.6) startTurn();
+      // 交代の確認を出しているときは、押されるまで待つ
+      if (phaseTime > 1.6 && !waitingHandoff) startTurn();
       break;
     case "result":
       if (phaseTime > TURN_RESULT_TIME) nextHalf();
@@ -1988,9 +2167,8 @@ function cpuUseSkill(): boolean {
 }
 
 function updateCpu(dt: number): void {
-  // 1P 以外（敵と、ダブルスのバディ）の番は、CPU が動かす
-  // （自動対戦とデモでは、1P の番も CPU が動かす）
-  if (phase !== "turn" || owner < 0 || (owner === 0 && !AUTO_1P)) return;
+  // 人の番でなければ、CPU が動かす（自動対戦とデモでは、人の番も CPU が動かす）
+  if (phase !== "turn" || owner < 0 || isHuman(owner)) return;
   // ダブルスで 1 人目が倒れた演出の間は、手を止めて待つ
   if (koHold > 0) return;
   cpuTimer -= dt;
@@ -2014,7 +2192,7 @@ function updateCpu(dt: number): void {
 }
 
 // ---------------------------------------------------------------
-// 操作（1P）
+// 操作（人。1 台の端末を交代で使うので、どの人も同じ操作で、番の人の投入機を動かす）
 //   マウス・タッチ：台の上を指すと投入機がその方向を向き、押すと 1 枚投入
 //   キーボード：↑← / ↓→ で向きを変え、スペース・エンターで投入。E でターン終了、S でスキル
 // ---------------------------------------------------------------
@@ -2023,18 +2201,37 @@ const aimPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -PUSHER_TOP);
 const pointer = new THREE.Vector2();
 const hitPoint = new THREE.Vector3();
 
-/** 左の投入機を、バディ（CPU）が使っている最中か（その間は 1P が向きを変えられない） */
-function buddyUsingLauncher(): boolean {
-  return owner > 0 && teamOf(owner) === 0 && (phase === "turn" || phase === "settle");
+/**
+ * いま操作している人が向きを変えられる投入機（その人のチームの投入機。なければ null）。
+ * 同じチームの CPU（バディ）が使っている最中は、向きを変えられない
+ */
+function aimLauncher(): Launcher | null {
+  if (!launchers) return null;
+  const c = controller();
+  if (c < 0) return null;
+  const team = teamOf(c);
+  if (owner >= 0 && owner !== c && teamOf(owner) === team && (phase === "turn" || phase === "settle")) return null;
+  return launchers[team];
+}
+
+/** 人の番なら、その人の投入機からコインを 1 枚投入する */
+function humanDrop(): void {
+  if (isHuman(owner)) requestDrop(owner);
+}
+
+/** 人の番なら、その人のスキルを使う */
+function humanSkill(): void {
+  if (isHuman(owner)) useSkill(owner);
 }
 
 function aimByPointer(ev: PointerEvent): void {
-  if (!launchers || koBlend > 0.05 || buddyUsingLauncher()) return;
+  const l = aimLauncher();
+  if (!l || koBlend > 0.05) return;
   pointer.set((ev.clientX / window.innerWidth) * 2 - 1, -(ev.clientY / window.innerHeight) * 2 + 1);
   raycaster.setFromCamera(pointer, camera);
   if (!raycaster.ray.intersectPlane(aimPlane, hitPoint)) return;
-  const l = launchers[0];
-  const dx = hitPoint.x - l.pivot.x;
+  // 右の投入機は、左の投入機を左右に裏返した向きで数える（setAim を参照）
+  const dx = (hitPoint.x - l.pivot.x) * (l.side === 0 ? 1 : -1);
   const dz = hitPoint.z - l.pivot.z;
   l.setAim(Math.atan2(-dz, Math.max(dx, 0.01)));
 }
@@ -2049,7 +2246,7 @@ renderer.domElement.addEventListener("pointerdown", (ev) => {
   unlockAudio();
   if (!inputEnabled() || !acceptsBoardPointer(ev)) return;
   aimByPointer(ev);
-  requestDrop(0);
+  humanDrop();
 });
 window.addEventListener("pointermove", (ev) => {
   if (inputEnabled() && acceptsBoardPointer(ev)) aimByPointer(ev);
@@ -2076,6 +2273,12 @@ window.addEventListener("keydown", (ev) => {
     return;
   }
   unlockAudio();
+  // 交代の確認：スペース・エンターで開始する（そのキーでは、コインを投入しない）
+  if (waitingHandoff && (ev.code === "Space" || ev.code === "Enter" || ev.code === "NumpadEnter")) {
+    ev.preventDefault();
+    if (!ev.repeat) hideHandoff();
+    return;
+  }
   // デバッグ：確かめるまでに時間のかかる状態を、数字キーですぐに作る（1：全員の HP を 20、2：全員の SP を最大）
   if (DEBUG && /^(Digit|Numpad)[12]$/.test(ev.code)) {
     if (!ev.repeat) debugKey(ev.code.slice(-1) === "1" ? "hp" : "sp");
@@ -2086,7 +2289,7 @@ window.addEventListener("keydown", (ev) => {
     return;
   }
   if (ev.code === "KeyS") {
-    if (!ev.repeat) useSkill(0);
+    if (!ev.repeat) humanSkill();
     return;
   }
   if (!HANDLED_KEYS.has(ev.code)) return;
@@ -2094,8 +2297,9 @@ window.addEventListener("keydown", (ev) => {
   if (ev.repeat) return;
   keys.add(ev.code);
   const turn = KEY_TURN[ev.code];
-  if (turn && !buddyUsingLauncher()) launchers[0].setAim(launchers[0].targetAim + turn * AIM_NUDGE);
-  if (ev.code === "Space" || ev.code === "Enter" || ev.code === "NumpadEnter") requestDrop(0);
+  const l = aimLauncher();
+  if (turn && l) l.setAim(l.targetAim + turn * AIM_NUDGE);
+  if (ev.code === "Space" || ev.code === "Enter" || ev.code === "NumpadEnter") humanDrop();
 });
 window.addEventListener("keyup", (ev) => keys.delete(ev.code));
 window.addEventListener("blur", () => keys.clear());
@@ -2127,17 +2331,26 @@ const touchPadEl = DEMO
       keys,
       enabled: inputEnabled,
       nudge: (dir) => {
-        if (launchers && !buddyUsingLauncher()) launchers[0].setAim(launchers[0].targetAim + dir * AIM_NUDGE);
+        const l = aimLauncher();
+        if (l) l.setAim(l.targetAim + dir * AIM_NUDGE);
       },
-      drop: () => requestDrop(0),
+      drop: humanDrop,
       onPress: unlockAudio,
     });
 /** 操作ボタンの表示を、いまの段階に合わせる（毎フレーム） */
 function updateTouchPad(): void {
   if (!touchPadEl) return;
   touchPadEl.classList.toggle("hidden", phase === "select" || phase === "bracket" || phase === "over");
-  // 1P の番でないときは、押せないことがわかるよう暗くする
-  touchPadEl.classList.toggle("idle", !(phase === "turn" && owner === 0 && !paused));
+  // 人の番でないときは、押せないことがわかるよう暗くする
+  touchPadEl.classList.toggle("idle", !(phase === "turn" && isHuman(owner) && !paused));
+  // 人が 2 人以上のときは、いま操作している人の番号を「投入」に添え、そのチームの色にする
+  if (HUMANS > 1) {
+    const c = controller();
+    const label = c >= 0 ? `${whoLabel(c)} 投入` : "投入";
+    const drop = touchPadEl.querySelector<HTMLElement>(".drop")!;
+    if (drop.textContent !== label) drop.textContent = label;
+    touchPadEl.classList.toggle("team1", c >= 0 && teamOf(c) === 1);
+  }
 }
 // 画面のボタンにフォーカスを残さない（スペースキーで投入したときに、ボタンまで押されないように）
 document.addEventListener("pointerdown", (ev) => {
@@ -2148,7 +2361,8 @@ function applyKeyTurn(dt: number): void {
   const up = keys.has("ArrowUp") || keys.has("ArrowLeft");
   const down = keys.has("ArrowDown") || keys.has("ArrowRight");
   const dir = (up ? 1 : 0) - (down ? 1 : 0);
-  if (dir !== 0 && !buddyUsingLauncher()) launchers[0].setAim(launchers[0].targetAim + dir * AIM_KEY_SPEED * dt);
+  const l = dir !== 0 ? aimLauncher() : null;
+  if (l) l.setAim(l.targetAim + dir * AIM_KEY_SPEED * dt);
 }
 
 // ---------------------------------------------------------------
@@ -2201,13 +2415,15 @@ topEl.addEventListener("click", (ev) => {
     resign();
     return;
   }
-  // ダブルス：敵の枠をクリックすると、攻撃の相手に選ぶ（もう一度クリックすると、選ぶのをやめてランダムに戻す）
+  // ダブルス：いま操作している人の敵の枠をクリックすると、攻撃の相手に選ぶ
+  // （もう一度クリックすると、選ぶのをやめてランダムに戻す）
   const panel = el.closest<HTMLElement>(".bPanel.selectable");
-  if (panel) {
+  const c = controller();
+  if (panel && c >= 0) {
     unlockAudio();
     const i = Number(panel.dataset.idx);
-    if (!alive(i)) return;
-    selectedTarget = selectedTarget === i ? -1 : i;
+    if (!alive(i) || teamOf(i) === teamOf(c)) return;
+    chosenTarget[c] = chosenTarget[c] === i ? -1 : i;
     playReelStop();
   }
 });
@@ -2429,14 +2645,15 @@ function buildTop(): void {
   const panel = (side: number) => {
     const c = fighters[side].char;
     const team = teamOf(side);
-    const who = side === 0 ? "1P" : team === 0 ? "バディ" : "CPU";
-    // ダブルスの敵の枠は、クリックで攻撃の相手に選べる
-    const selectable = DOUBLES && team === 1 ? " selectable" : "";
+    // 札：人は「1P」〜「4P」、CPU は「CPU」（人が 1 人のときの味方は「バディ」）。CPU の札は灰色にする
+    const who = whoLabel(side);
+    const cpu = matchPlayers[side] > 0 ? "" : " cpu";
+    // ダブルスでは、いま操作している人の敵の枠を、クリックで攻撃の相手に選べる（selectable は updateUi で付け外しする）
     return (
-      `<div class="bPanel p${team} f${side}${selectable}" data-idx="${side}" ${selectable ? `title="${usesTouchPad() ? "タップ" : "クリック"}で攻撃の相手に選ぶ"` : ""}>` +
+      `<div class="bPanel p${team} f${side}" data-idx="${side}">` +
       `<div class="portrait"></div>` +
       `<div class="info">` +
-      `<div class="name"><span class="who">${who}</span>${c.name}</div>` +
+      `<div class="name"><span class="who${cpu}">${who}</span>${c.name}</div>` +
       `<div class="hpbar"><div class="fill"></div></div>` +
       `<div class="row"><span class="hand" title="手持ち">🪙 <b></b></span><span class="sp">SP</span></div>` +
       // SP のバー。スキルに必要な SP の位置に目印の線を引く
@@ -2445,7 +2662,7 @@ function buildTop(): void {
       `</div></div>`
     );
   };
-  // 左の列に味方（1P、その下にバディ）、右の列に敵（1 人目、その下に 2 人目）
+  // 左の列に左のチーム（1 人目、その下に 2 人目）、右の列に右のチーム（1 人目、その下に 2 人目）
   const col = (team: TeamNo) => membersOf(team).map(panel).join("");
   topEl.innerHTML =
     `<div class="bCol left">${col(0)}</div>` +
@@ -2461,14 +2678,25 @@ function buildTop(): void {
   topState = "";
 }
 
-/** 下の段：ターンの情報・スキルのボタン・ターン終了ボタン */
+/** 下の段のスキルのボタンを、どの選手のスキルで作ったか */
+let bottomFor = -1;
+
+/** 下の段のスキルのボタンに出す選手（いま操作している人。人がいなければ最初の選手） */
+function bottomFighter(): number {
+  return Math.max(0, controller());
+}
+
+/** 下の段：ターンの情報・スキルのボタン・ターン終了ボタン（人が交代したら、その人のスキルで作り直す） */
 function buildBottom(): void {
-  const s = fighters[0].char.skill;
+  bottomFor = bottomFighter();
+  const s = fighters[bottomFor].char.skill;
+  // 人が 2 人以上のときは、だれのスキルかを札で示す
+  const who = HUMANS > 1 && isHuman(bottomFor) ? `<span class="who">${whoLabel(bottomFor)}</span>` : "";
   bottomEl.innerHTML =
     `<div class="turnBar">` +
     `<div class="info"><span class="mul" title="ダメージの倍率"></span><span class="guardNow" title="いま終えたときのガード"></span></div>` +
     `<button id="skillBtn" title="スキル（S キー）">` +
-    `<span class="top"><span class="name">${s.name}</span><span class="cost">SP ${s.cost}</span></span>` +
+    `<span class="top">${who}<span class="name">${s.name}</span><span class="cost">SP ${s.cost}</span></span>` +
     `<span class="desc">${s.desc}</span>` +
     `</button>` +
     `<button id="endTurn" title="ターン終了（E キー）">ターン終了<span class="key">E</span></button>` +
@@ -2479,8 +2707,9 @@ function buildBottom(): void {
   });
   bottomEl.querySelector("#skillBtn")!.addEventListener("click", () => {
     unlockAudio();
-    if (!DEMO) useSkill(0); // デモでは、スキルは CPU が使う
+    if (!DEMO) humanSkill(); // デモでは、スキルは CPU が使う
   });
+  bottomEl.classList.toggle("team1", teamOf(bottomFor) === 1);
   bottomState = "";
 }
 
@@ -2512,14 +2741,19 @@ function updateUi(): void {
   }
   // 操作できない待ち時間には、何を待っているのかを時計の下に出す（操作できるときは出さない）
   let waitText = "";
-  const empty0 = shownHand(0) <= 0;
+  const inTurn = phase === "turn" || phase === "settle";
+  const human = isHuman(owner);
+  const emptyNow = owner >= 0 && shownHand(owner) <= 0;
   if (phase === "order") waitText = "順番待ち中…";
-  else if ((phase === "turn" || phase === "settle") && owner > 0) waitText = teamOf(owner) === 0 ? "バディのターン中…" : "CPU のターン中…";
-  else if (phase === "turn" && owner === 0 && empty0 && drops === 0) waitText = "手持ちなし…待機中";
-  else if (phase === "settle" && owner === 0) waitText = empty0 ? "手持ち 0 枚…待機中" : "落ちきるまで待機中…";
+  else if (phase === "banner" && waitingHandoff) waitText = "交代待ち…";
+  else if (inTurn && owner >= 0 && !human) waitText = whoLabel(owner) === "バディ" ? "バディのターン中…" : "CPU のターン中…";
+  else if (phase === "turn" && human && emptyNow && drops === 0) waitText = "手持ちなし…待機中";
+  else if (phase === "settle" && human) waitText = emptyNow ? "手持ち 0 枚…待機中" : "落ちきるまで待機中…";
   else if (phase === "result") waitText = "待機中…";
   const resignable = canResign();
-  const state = `${parts.join("/")}|${turnNumber()}|${owner}|${phase}|${drops}|${maxDrops}|${waitText}|${resignable}|${selectedTarget}`;
+  const ctrl = controller();
+  const target = selectedTarget();
+  const state = `${parts.join("/")}|${turnNumber()}|${owner}|${phase}|${drops}|${maxDrops}|${waitText}|${resignable}|${target}|${ctrl}`;
   if (state !== topState) {
     topState = state;
     for (const f of fighters) {
@@ -2545,7 +2779,12 @@ function updateUi(): void {
       p.classList.toggle("waiting", owner !== side && owner !== -1 && playing);
       // 倒れた選手の枠は、暗くして「DOWN」と出す。攻撃の相手に選んでいる敵の枠には、印をつける
       p.classList.toggle("down", !alive(side));
-      p.classList.toggle("target", selectedTarget === side);
+      p.classList.toggle("target", target === side);
+      // ダブルスでは、いま操作している人の敵の枠を、クリックで攻撃の相手に選べる
+      const selectable = DOUBLES && !DEMO && ctrl >= 0 && f.team !== teamOf(ctrl);
+      p.classList.toggle("selectable", selectable);
+      if (selectable) p.setAttribute("title", `${usesTouchPad() ? "タップ" : "クリック"}で攻撃の相手に選ぶ`);
+      else p.removeAttribute("title");
     }
     topEl.querySelector(".turnNo")!.innerHTML = `TURN <b>${Math.min(turnNumber(), MAX_TURNS)}</b> / ${MAX_TURNS}`;
     // 時計の下：このターンにあと何枚投入できるか（コインの印で、残りを明るく、使った分を暗く）と、待ちの文字
@@ -2562,16 +2801,16 @@ function updateUi(): void {
     left.className = html ? `dropsLeft show side${owner >= 0 ? teamOf(owner) : 0}` : "dropsLeft";
   }
   // スクリーンにも、狙っている相手の頭の上に印を出す
-  screen.targetMark = selectedTarget;
+  screen.targetMark = target;
 
-  // 下の段
-  const mine = owner === 0 && (phase === "turn" || phase === "settle");
+  // 下の段（人が交代したら、その人のスキルで作り直す）
+  if (bottomFighter() !== bottomFor) buildBottom();
+  const mine = human && inTurn;
   // 倍率とガードは記号つきで出す
-  const inTurn = phase === "turn" || phase === "settle";
-  const mul = inTurn && owner === 0 ? `×${dropMultiplier(Math.max(1, drops)).toFixed(2)}` : "";
-  const guardNow = phase === "turn" && owner === 0 && drops >= 1 ? guardFor(drops) : 0;
+  const mul = inTurn && human ? `×${dropMultiplier(Math.max(1, drops)).toFixed(2)}` : "";
+  const guardNow = phase === "turn" && human && drops >= 1 ? guardFor(drops) : 0;
   const guardText = guardNow > 0 ? `🛡${Math.round(guardNow * 100)}%` : "";
-  const skillState = canUseSkill(0) ? "on" : skillUsed && owner === 0 ? "used" : "off";
+  const skillState = canUseSkill(bottomFor) && human ? "on" : skillUsed && owner === bottomFor && human ? "used" : "off";
   const bState = `${mul}|${guardText}|${canEndTurn()}|${skillState}|${mine}|${owner}|${phase}`;
   if (bState !== bottomState) {
     bottomState = bState;
@@ -2582,7 +2821,7 @@ function updateUi(): void {
     sb.disabled = skillState !== "on";
     sb.classList.toggle("used", skillState === "used");
     bottomEl.classList.toggle("mine", mine);
-    bottomEl.classList.toggle("cpu", owner > 0 && (phase === "turn" || phase === "settle"));
+    bottomEl.classList.toggle("cpu", owner >= 0 && !human && inTurn);
   }
 }
 
@@ -2640,12 +2879,20 @@ pauseBtn.addEventListener("click", () => {
 });
 
 // ---------------------------------------------------------------
-// トーナメント：8 キャラが出る（1P 以外の 7 名は、まれに色違いのシャドウと入れ替わる）。3 回勝ち抜けば優勝。
-// ダブルスは 8 組 16 名で、元の色 8 名とシャドウ 8 名が 1 名ずつ出る。どちらも、大会全体で同じキャラは出ない。
-// 左から 2 名ずつ A・B・C・D ブロック。並び（1P の位置も）は、最初の試合開始のときの抽選で決まる。
-// 試合は表の左から順に行う（1P の試合より左の試合は、1P の試合の前に結果を見せる）
+// トーナメント：8 組が出る。3 回勝ち抜けば優勝。
+// 人を含む組（URL の割り当ての左右のチームのうち、人がいる方。最大 2 組）と、CPU の組で 8 組にする。
+// シングルスは 8 名で、人の選んだキャラ以外が CPU として出る（CPU は、まれに色違いのシャドウと入れ替わる）。
+// ダブルスは 8 組 16 名で、元の色 8 名とシャドウ 8 名が 1 名ずつ出る。どちらも、大会全体で同じキャラは出ない
+// （人の組どうしで同じキャラを選んだときは、後から選んだ方をシャドウにする）。
+// 左から 2 名ずつ A・B・C・D ブロック。並び（人の組の位置も）は、最初の試合開始のときの抽選で決まる。
+// 試合は表の左から順に行う。人の組が出る試合（人対 CPU、人対人）は実際に戦い、CPU 同士の試合はくじで決める
+// （人の試合より左の試合は、その試合の前に結果を見せる）。人の組が全部負けたら、残りもくじで決めて優勝者を見せる
 // ---------------------------------------------------------------
 const ROUND_NAMES = ["1 回戦", "準決勝", "決勝"];
+/** 試合の名前（回戦の名前） */
+function roundName(): string {
+  return ROUND_NAMES[tour.round];
+}
 /** トーナメントの 1 組（シングルスは 1 人、ダブルスは 2 人組） */
 type Entry = CharDef[];
 /** 組の呼び名（ダブルスは「ネコ＆イヌ」） */
@@ -2654,15 +2901,18 @@ function entryName(e: Entry): string {
 }
 interface Tournament {
   entrants: Entry[]; // 表の左からの並び
-  player: number; // 1P の番号（entrants の何番目か）
+  players: number[][]; // 組ごとの、1 人目・2 人目を操作する人の番号（0 は CPU）
+  humans: number[]; // 人を含む組（entrants の番号）
   drawn: boolean; // 組み合わせの抽選を済ませたか
-  round: number; // いま戦う回戦（0〜2）。3 なら優勝
+  round: number; // いま戦う回戦（0〜2）。3 なら人の組が優勝
+  match: number; // 次に戦う人の試合が、その回戦の左から何試合目か
   winners: number[][]; // 回戦ごとの勝者（entrants の番号。まだ決まっていない試合は -1）
-  out: boolean; // 1P が負けたか
-  lostRound: number; // 1P が負けた回戦
+  out: boolean; // 人の組が全部負けたか
   shown: Set<string>; // トーナメント表で、結果の演出を済ませた試合（「回戦:何試合目」）
 }
 let tour: Tournament;
+/** 大会で選んだキャラ（キャラを選ぶ順。「同じキャラでもう一度」に使う） */
+let tourPicks: CharId[] = [];
 // シャドウの出る確率（元のキャラが出る確率 0.85 の、およそ 1/5 以下）
 const SHADOW_RATE = 0.15;
 
@@ -2679,31 +2929,80 @@ function cpuChar(id: CharId): CharDef {
   return Math.random() < SHADOW_RATE ? variantOf(id) : CHARS[id];
 }
 
+/** キャラの見分け（元の色とシャドウは別のキャラとして数える） */
+function charKey(c: CharDef): string {
+  return c.variant ? `${c.id}*` : c.id;
+}
+
+/** その組に人がいるか */
+function isHumanEntry(i: number): boolean {
+  return !!tour.players[i]?.some((p) => p > 0);
+}
+
+/**
+ * 表に出す、人の組の呼び方（人が 1 人のシングルスは「1P（あなた）」、ダブルスは「1P チーム」。
+ * 人が 2 人以上のときは「1P」「1P・2P」「2P チーム」（CPU と組んでいるとき））
+ */
+function entryLabel(i: number): string {
+  if (HUMANS === 1) return DOUBLES ? "1P チーム" : "1P（あなた）";
+  return playersLabel(tour.players[i]);
+}
+
 /**
  * トーナメントを作る。並びはここでくじで決めておき、抽選の演出で見せる
- * @param playerIds 1P のキャラ（ダブルスでは、1P とバディの 2 人）
+ * @param picks 選んだキャラ（PICK_ORDER の順。人のキャラと、人が 1 人のダブルスではバディ）
  */
-function createTournament(playerIds: CharId[]): void {
-  const mine: Entry = playerIds.map((id) => CHARS[id]);
-  let others: Entry[];
-  if (playerIds.length === 1) {
-    // シングルス：1P のキャラと残りの 7 キャラの、合わせて 8 名が出る
-    others = CHAR_IDS.filter((id) => id !== playerIds[0]).map((id) => [cpuChar(id)]);
-  } else {
-    // ダブルス：1P の組と、CPU の 7 組（14 名）が出る。大会全体で同じキャラは 2 度出さない
-    // （イヌとシャドウイヌは別のキャラとして扱う）。キャラは 8 種類 × 元の色とシャドウの 16 名しかいないので、
-    // 1P とバディ以外の元の色 6 名と、シャドウ 8 名の 14 名がちょうど全員出て、組み合わせだけをくじで決める
-    const pool: CharDef[] = shuffle([
-      ...CHAR_IDS.filter((id) => !playerIds.includes(id)).map((id) => CHARS[id]),
-      ...CHAR_IDS.map(variantOf),
-    ]).slice(0, 14);
-    others = [];
-    for (let i = 0; i < pool.length; i += 2) others.push([pool[i], pool[i + 1]]);
+function createTournament(picks: CharId[]): void {
+  tourPicks = picks;
+  const used = new Set<string>();
+  // 選んだキャラ：選んだ順に置き、もう出ているキャラ（相手のチームの人が先に選んだ）ならシャドウにする
+  const chars: (CharDef | null)[] = PLAYERS.map(() => null);
+  PICK_ORDER.forEach((i, k) => {
+    const c = used.has(picks[k]) ? variantOf(picks[k]) : CHARS[picks[k]];
+    chars[i] = c;
+    used.add(charKey(c));
+  });
+  // ダブルスのキャラは 16 名（元の色 8 名とシャドウ 8 名）。まだ出ていないキャラの山を作る
+  const pool = shuffle([...CHAR_IDS.map((id) => CHARS[id]), ...CHAR_IDS.map(variantOf)]);
+  const takeFromPool = (): CharDef => {
+    const k = pool.findIndex((c) => !used.has(charKey(c)));
+    const c = pool.splice(k, 1)[0];
+    used.add(charKey(c));
+    return c;
+  };
+  // 人を含むチームを、1 つの組にする（人と組む CPU のキャラは、くじで決める）
+  const list: { e: Entry; p: number[] }[] = [];
+  for (const team of [0, 1] as const) {
+    const slots = slotsOf(team);
+    if (!slots.some((i) => PLAYERS[i] > 0)) continue;
+    const e = slots.map((i) => chars[i] ?? takeFromPool());
+    list.push({ e, p: slots.map((i) => PLAYERS[i]) });
   }
-  const entrants = shuffle([mine, ...others]);
-  const player = entrants.indexOf(mine);
-  tour = { entrants, player, drawn: false, round: 0, winners: [], out: false, lostRound: 0, shown: new Set() };
-  for (const k of Object.keys(tourStats) as (keyof typeof tourStats)[]) tourStats[k] = 0;
+  // 残りは CPU の組
+  const count = 8 - list.length;
+  if (!DOUBLES) {
+    // シングルス：まだ出ていないキャラから選ぶ（元の色もシャドウも出ていないキャラだけ）
+    const free = shuffle(CHAR_IDS.filter((id) => !used.has(id) && !used.has(`${id}*`))).slice(0, count);
+    for (const id of free) list.push({ e: [cpuChar(id)], p: [0] });
+  } else {
+    // ダブルス：残りの 16 名から人の組の分を除いた全員が出て、組み合わせだけをくじで決める
+    for (let k = 0; k < count; k++) list.push({ e: [takeFromPool(), takeFromPool()], p: [0, 0] });
+  }
+  shuffle(list);
+  // 人の組が 2 つあるときは、表の左半分（A・B ブロック）と右半分（C・D ブロック）に分ける。
+  // 人の組どうしは、どちらも勝ち進んだときに決勝で当たる（1 回戦でいきなり当たらないようにするため）
+  const humanAt = list.map((x, i) => (x.p.some((n) => n > 0) ? i : -1)).filter((i) => i >= 0);
+  if (humanAt.length === 2 && Math.floor(humanAt[0] / 4) === Math.floor(humanAt[1] / 4)) {
+    // 2 つ目の人の組を、反対の半分のどこか（CPU の組）と入れ替える
+    const other = humanAt[0] < 4 ? 4 : 0;
+    const j = other + Math.floor(Math.random() * 4);
+    [list[humanAt[1]], list[j]] = [list[j], list[humanAt[1]]];
+  }
+  const entrants = list.map((x) => x.e);
+  const players = list.map((x) => x.p);
+  const humans = players.map((p, i) => (p.some((x) => x > 0) ? i : -1)).filter((i) => i >= 0);
+  tour = { entrants, players, humans, drawn: false, round: 0, match: -1, winners: [], out: false, shown: new Set() };
+  tourStats.clear();
 }
 
 /** その回戦で、番号 i の選手と戦う相手の番号（まだ決まっていなければ -1） */
@@ -2720,29 +3019,86 @@ function aliveIn(round: number): number[] {
   return round === 0 ? tour.entrants.map((_, i) => i) : tour.winners[round - 1];
 }
 
-/** その回戦で 1P が出る試合が、左から何試合目か（1P が残っていなければ -1） */
-function playerMatchIndex(round: number): number {
-  const k = aliveIn(round).indexOf(tour.player);
-  return k < 0 ? -1 : Math.floor(k / 2);
+/** その回戦の勝者の欄を用意する（まだ決まっていない試合は -1） */
+function roundWinners(round: number): number[] {
+  if (!tour.winners[round]) tour.winners[round] = aliveIn(round).filter((_, k) => k % 2 === 0).map(() => -1);
+  return tour.winners[round];
+}
+
+/** その回戦の k 試合目の 2 組 */
+function matchEntries(round: number, k: number): [number, number] {
+  const alive = aliveIn(round);
+  return [alive[2 * k], alive[2 * k + 1]];
+}
+
+/** CPU 同士の試合の結果を、くじで決める（until より左の試合だけ。省略すると全部） */
+function resolveCpuMatches(round: number, until = Infinity): void {
+  const w = roundWinners(round);
+  for (let k = 0; k < w.length && k < until; k++) {
+    if (w[k] >= 0) continue;
+    const [a, b] = matchEntries(round, k);
+    if (isHumanEntry(a) || isHumanEntry(b)) continue;
+    w[k] = Math.random() < 0.5 ? a : b;
+  }
 }
 
 /**
- * CPU 同士の試合の結果を、くじで決める。
- * onlyBefore が true なら、1P の試合より左の試合だけ（1P の試合の前に行われる試合）を決める。
- * false なら、残りすべてを決める（1P の試合の結果は playerWon で決める）
+ * 次に戦う人の試合へ進める。その試合より左の CPU 同士の試合は、先にくじで決める。
+ * 回戦の人の試合が終わっていれば、残りの CPU 同士の試合を決めて次の回戦へ。
+ * 人の組が全部負けていたら、残りをすべてくじで決める（out）。人の組が決勝に勝ったら round を 3 にする
  */
-function resolveOtherMatches(round: number, playerWon: boolean, onlyBefore = false): void {
-  const alive = aliveIn(round);
-  const pk = playerMatchIndex(round);
-  const w = tour.winners[round] ?? alive.filter((_, k) => k % 2 === 0).map(() => -1);
-  for (let k = 0; k < w.length; k++) {
-    if (w[k] >= 0) continue;
-    if (onlyBefore && (pk < 0 || k >= pk)) continue;
-    const [a, b] = [alive[2 * k], alive[2 * k + 1]];
-    if (k === pk) w[k] = playerWon ? tour.player : a === tour.player ? b : a;
-    else w[k] = Math.random() < 0.5 ? a : b;
+function advanceTournament(): void {
+  while (tour.round < 3) {
+    const alive = aliveIn(tour.round);
+    if (!alive.some(isHumanEntry)) {
+      // 人の組が全部負けた：残りの試合もくじで決めて、優勝者まで見せる
+      tour.out = true;
+      for (let r = tour.round; r < 3; r++) resolveCpuMatches(r);
+      tour.match = -1;
+      return;
+    }
+    const w = roundWinners(tour.round);
+    const k = w.findIndex((x, kk) => x < 0 && matchEntries(tour.round, kk).some(isHumanEntry));
+    if (k >= 0) {
+      resolveCpuMatches(tour.round, k);
+      tour.match = k;
+      return;
+    }
+    // この回戦の人の試合は終わった：残りを決めて次の回戦へ
+    resolveCpuMatches(tour.round);
+    tour.round++;
   }
-  tour.winners[round] = w;
+  tour.match = -1;
+}
+
+/** 優勝した組（決まっていなければ -1） */
+function championOf(): number {
+  return tour.winners[2]?.[0] ?? -1;
+}
+
+/**
+ * 次の試合の 2 組を、左のチーム・右のチームに分ける。
+ * 人の組を左にする（人どうしなら、番号の小さい人（1P）の組を左）
+ */
+function matchSides(): [number, number] {
+  const [a, b] = matchEntries(tour.round, tour.match);
+  const rank = (i: number) => {
+    const hs = tour.players[i].filter((p) => p > 0);
+    return hs.length > 0 ? Math.min(...hs) : 99;
+  };
+  return rank(b) < rank(a) ? [b, a] : [a, b];
+}
+
+/** いまの試合の、左のチーム・右のチームの組（entrants の番号。トーナメントの試合でなければ -1） */
+let matchEntrants: [number, number] = [-1, -1];
+
+/** 試合の左右の組から、選手の番号ごとの操作する人を決める（番号の決まりは teamOf を参照） */
+function setMatchPlayers(left: number, right: number): void {
+  matchEntrants = [left, right];
+  const l = tour.players[left];
+  const r = tour.players[right];
+  matchPlayers = [];
+  for (let k = 0; k < l.length; k++) matchPlayers.push(l[k], r[k]);
 }
 
 const bracketEl = document.createElement("div");
@@ -2898,10 +3254,9 @@ function drawBracket(canvas: HTMLCanvasElement): void {
       g.fillText(`勝者：${name}`, x, BR_H - 10);
     }
   });
-  // 次の 1P の試合（演出が終わってから、光らせて「ここが戦う」と示す）
-  const P = tour.player;
+  // 次の人の試合（演出が終わってから、光らせて「ここが戦う」と示す）
   const showNext = finished || step?.kind === "vs";
-  const next = tour.drawn && !tour.out && tour.round < 3 && showNext ? matches[tour.round].find((m) => m.a === P || m.b === P) : undefined;
+  const next = tour.drawn && !tour.out && tour.round < 3 && tour.match >= 0 && showNext ? matches[tour.round][tour.match] : undefined;
   const blink = 0.5 + 0.5 * Math.sin(brView.time * 6);
   // 線：灰色の線の上に、勝者の金色の線を伸びた分だけ重ねる
   g.lineCap = "round";
@@ -3041,12 +3396,14 @@ function drawBracket(canvas: HTMLCanvasElement): void {
       g.globalAlpha = 1;
       return;
     }
-    g.fillStyle = i === P ? "#ffd75a" : "#ffffff";
+    // 人の組は、名前を金色にして、下に「1P」などの札を出す
+    const human = isHumanEntry(i);
+    g.fillStyle = human ? "#ffd75a" : "#ffffff";
     if (c.length > 1) {
       // ダブルス：1 人 1 行で名前を出す（シャドウは紫の字で「S・」をつけて短くする）
       c.forEach((m, k) => {
         g.font = "bold 14px sans-serif";
-        g.fillStyle = m.variant ? "#c090ff" : i === P ? "#ffd75a" : "#ffffff";
+        g.fillStyle = m.variant ? "#c090ff" : human ? "#ffd75a" : "#ffffff";
         g.fillText(m.variant ? `S・${m.name.replace("シャドウ", "")}` : m.name, x, top + 96 + k * 17);
       });
     } else if (c[0].variant) {
@@ -3061,10 +3418,11 @@ function drawBracket(canvas: HTMLCanvasElement): void {
       g.font = "bold 17px sans-serif";
       g.fillText(c[0].name, x, top + 104);
     }
-    if (i === P) {
+    if (human) {
       g.font = "bold 15px sans-serif";
       g.fillStyle = "#ffd75a";
-      g.fillText(c.length > 1 ? "1P チーム" : "1P（あなた）", x, top + (c.length > 1 ? 136 : 126));
+      // ダブルスとシャドウ（名前が 2 行）は、名前の下に重ならないよう 1 段下げる
+      g.fillText(entryLabel(i), x, top + (c.length > 1 || c[0].variant ? 136 : 126));
     }
     g.globalAlpha = 1;
   });
@@ -3194,9 +3552,11 @@ function updateBracketHead(): void {
   const head = bracketEl.querySelector(".head");
   if (!head) return;
   if (tour.round >= 3) {
-    head.innerHTML = `<h1 class="champ">優勝！</h1>`;
+    // 人が 2 人以上のときは、優勝した人の番号を出す（例：「2P 優勝！」）
+    const champ = championOf();
+    head.innerHTML = `<h1 class="champ">${HUMANS > 1 ? `${playersLabel(tour.players[champ])} ` : ""}優勝！</h1>`;
   } else if (tour.out) {
-    head.innerHTML = `<h1 class="out">敗退</h1>`;
+    head.innerHTML = `<h1 class="out">${HUMANS > 1 && tour.humans.length > 1 ? "全員敗退" : "敗退"}</h1>`;
   } else {
     // 説明の文は出さず、回戦名だけにする（組み合わせや相手は、表と VS の画面でわかる）
     head.innerHTML = `<h1>${ROUND_NAMES[tour.round]}</h1>`;
@@ -3228,7 +3588,7 @@ function resultSteps(): BrStep[] {
 }
 
 /** トーナメント表を出す（次の試合の前・優勝・敗退のとき）。前に出したときから進んだ結果を、順に演出する */
-/** 試合の前に出す VS の画面（左に 1P、右に相手。クリックで飛ばせる） */
+/** 試合の前に出す VS の画面（左に左のチーム、右に右のチーム。クリックで飛ばせる） */
 const VS_TIME = 2600; // 出しておくミリ秒
 function showVsIntro(me: Entry, opp: Entry, done: () => void): void {
   const el = document.createElement("div");
@@ -3237,8 +3597,8 @@ function showVsIntro(me: Entry, opp: Entry, done: () => void): void {
   const side = (e: Entry, who: string, k: 0 | 1) =>
     `<div class="vsSide s${k}"><div class="vsFace"></div><div class="vsWho">${who}</div><div class="vsName">${entryName(e)}</div></div>`;
   el.innerHTML =
-    `<div class="vsRound">${ROUND_NAMES[tour.round]}</div>` +
-    `<div class="vsRow">${side(me, DOUBLES ? "1P ＆ バディ" : "1P", 0)}<div class="vsMark">VS</div>${side(opp, "CPU", 1)}</div>` +
+    `<div class="vsRound">${roundName()}</div>` +
+    `<div class="vsRow">${side(me, entryWho(0), 0)}<div class="vsMark">VS</div>${side(opp, entryWho(1), 1)}</div>` +
     `<div class="vsHint">${usesTouchPad() ? "タップ" : "クリック"}で始める</div>`;
   // ダブルスは 2 人を並べる（少し小さく）
   const scale = DOUBLES ? 3 : 4;
@@ -3274,14 +3634,13 @@ function showBracket(): void {
   brView.canvas = canvas;
   const steps = resultSteps();
   let buttons = "";
-  const me = tour.entrants[tour.player].map((c) => c.id);
   const finished = tour.round >= 3 || tour.out;
   if (DEMO) {
     // デモはボタンを置かず、残り秒数だけを出して自動で進める
     buttons = `<div class="demoNote"></div>`;
   } else if (finished) {
     buttons =
-      `<button id="again">${DOUBLES ? "同じ 2 人でもう一度" : "同じキャラでもう一度"}</button>` +
+      `<button id="again">${DOUBLES && HUMANS === 1 ? "同じ 2 人でもう一度" : "同じキャラでもう一度"}</button>` +
       `<button id="reselect">キャラを選び直す</button>` +
       `<button id="toMenu">メニューへ</button>`;
   } else {
@@ -3294,11 +3653,13 @@ function showBracket(): void {
   canvas.addEventListener("click", skipBracket);
   const begin = () => {
     if (!bracketEl.isConnected) return;
-    const opp = tour.entrants[opponentOf(tour.player, tour.round)];
-    // 「この 2 人が戦う」とわかるよう、VS の画面を挟んでから試合を始める
-    showVsIntro(tour.entrants[tour.player], opp, () => {
+    // 人の組を左、相手を右にして（人どうしなら、番号の小さい人の組を左）、操作する人を決める
+    const [left, right] = matchSides();
+    setMatchPlayers(left, right);
+    // 「この 2 組が戦う」とわかるよう、VS の画面を挟んでから試合を始める
+    showVsIntro(tour.entrants[left], tour.entrants[right], () => {
       bracketEl.remove();
-      startMatch(opp);
+      startMatch(tour.entrants[right], tour.entrants[left]);
     });
   };
   const startClicked = () => {
@@ -3306,10 +3667,10 @@ function showBracket(): void {
       begin();
       return;
     }
-    // 最初の試合開始：組み合わせを抽選し、1P の試合より左のブロックの試合結果を見せてから、
-    // 1P の試合の 2 人を光らせて始める
+    // 最初の試合開始：組み合わせを抽選し、最初の人の試合より左のブロックの試合結果を見せてから、
+    // その試合の 2 組を光らせて始める
     tour.drawn = true;
-    resolveOtherMatches(0, false, true);
+    advanceTournament();
     playBracketSteps([{ kind: "lottery", dur: LOTTERY_LOCK + 8 * LOTTERY_STEP + 0.5 }, ...resultSteps(), { kind: "vs", dur: 1.8 }], begin);
     updateBracketHead();
   };
@@ -3318,7 +3679,7 @@ function showBracket(): void {
     startClicked();
   });
   // やり直すときは、読み込み直して台を最初の状態に戻す
-  bracketEl.querySelector("#again")?.addEventListener("click", () => (location.href = battleUrl(me)));
+  bracketEl.querySelector("#again")?.addEventListener("click", () => (location.href = battleUrl(tourPicks)));
   bracketEl.querySelector("#reselect")?.addEventListener("click", () => (location.href = battleUrl([])));
   bracketEl.querySelector("#toMenu")?.addEventListener("click", () => (location.href = location.pathname));
   // デモでは、結果の演出が終わってから数秒待ち、次の試合を始める（終わっていれば、最初からやり直す）
@@ -3333,8 +3694,8 @@ function showBracket(): void {
       });
     }
   };
-  // 1P が優勝したときは、表の「優勝は○○！」を見せてから、表彰の画面を開く
-  const champion = tour.round >= 3 && !tour.out && tour.winners[2]?.[0] === tour.player;
+  // 人の組が優勝したときは、表の「優勝は○○！」を見せてから、表彰の画面を開く
+  const champion = tour.round >= 3 && !tour.out && isHumanEntry(championOf());
   const afterSteps = champion
     ? () => window.setTimeout(() => showChampionCeremony(DEMO ? demoNext : null), 900)
     : DEMO
@@ -3367,13 +3728,15 @@ function showChampionCeremony(onShown: (() => void) | null): void {
   const el = document.createElement("div");
   el.id = "ceremony";
   if (DOUBLES) el.classList.add("doubles");
-  const me = tour.entrants[tour.player];
-  const beaten = [0, 1, 2].map((r) => opponentOf(tour.player, r)).filter((i) => i >= 0);
+  const champ = championOf();
+  const me = tour.entrants[champ];
+  const beaten = [0, 1, 2].map((r) => opponentOf(champ, r)).filter((i) => i >= 0);
+  const st = tourStats.get(champ) ?? newTourStat();
   const stat = (name: string, v: number, unit: string) =>
     `<div class="row"><span class="name">${name}</span><b data-v="${v}">0</b><span class="unit">${unit}</span></div>`;
   const buttons = DEMO
     ? `<div class="demoNote"></div>`
-    : `<button id="cAgain">${DOUBLES ? "同じ 2 人でもう一度" : "同じキャラでもう一度"}</button>` +
+    : `<button id="cAgain">${DOUBLES && HUMANS === 1 ? "同じ 2 人でもう一度" : "同じキャラでもう一度"}</button>` +
       `<button id="cReselect">キャラを選び直す</button>` +
       `<button id="cMenu">メニューへ</button>`;
   el.innerHTML =
@@ -3381,15 +3744,17 @@ function showChampionCeremony(onShown: (() => void) | null): void {
     `<div class="inner">` +
     `<div class="title">CHAMPION</div>` +
     `<div class="stage"><div class="trophy"></div><div class="heroes"></div></div>` +
+    // 人が 2 人以上のときは、優勝した人の番号を出す（例：「2P 優勝！」）
+    (HUMANS > 1 ? `<div class="champWho">${playersLabel(tour.players[champ])} 優勝！</div>` : "") +
     `<div class="name">${entryName(me)}</div>` +
     `<div class="beaten"><span class="cap">倒した相手</span>${beaten.map((_, k) => `<div class="foe"><div class="face"></div><div class="rnd">${ROUND_NAMES[k]}</div></div>`).join("")}</div>` +
     `<div class="stats">` +
-    stat("与えたダメージ", tourStats.dmg, "") +
-    stat("最大コンボ", tourStats.maxCombo, "") +
-    stat("K.O.", tourStats.ko, "回") +
-    stat("投入", tourStats.put, "枚") +
-    stat("受け皿へ", tourStats.won, "枚") +
-    stat("スキル", tourStats.skill, "回") +
+    stat("与えたダメージ", st.dmg, "") +
+    stat("最大コンボ", st.maxCombo, "") +
+    stat("K.O.", st.ko, "回") +
+    stat("投入", st.put, "枚") +
+    stat("受け皿へ", st.won, "枚") +
+    stat("スキル", st.skill, "回") +
     `</div>` +
     `<div class="buttons">${buttons}</div>` +
     `</div>`;
@@ -3404,7 +3769,7 @@ function showChampionCeremony(onShown: (() => void) | null): void {
   document.body.appendChild(el);
   playChampion();
   countUpStats(el);
-  el.querySelector("#cAgain")?.addEventListener("click", () => (location.href = battleUrl(me.map((c) => c.id))));
+  el.querySelector("#cAgain")?.addEventListener("click", () => (location.href = battleUrl(tourPicks)));
   el.querySelector("#cReselect")?.addEventListener("click", () => (location.href = battleUrl([])));
   el.querySelector("#cMenu")?.addEventListener("click", () => (location.href = location.pathname));
   // 背景の演出（スポットライト・花火・紙吹雪）
@@ -3654,7 +4019,38 @@ interface MatchResult {
   skill: number;
 }
 
-/** 結果の画面に出す、1P チームの成績の表（数字は countUpStats で 0 から数えあげる） */
+/** 選手の番号の集まりについて、この試合の成績をまとめる */
+function matchResultOf(ids: number[]): MatchResult {
+  const sum = (arr: number[]) => ids.reduce((a, i) => a + arr[i], 0);
+  return {
+    dmg: sum(stats.dmg),
+    maxCombo: Math.max(...ids.map((i) => stats.maxCombo[i])),
+    put: sum(stats.put),
+    won: sum(stats.won),
+    side: sum(stats.side),
+    skill: sum(stats.skill),
+  };
+}
+
+/** 人どうしの試合の結果の画面に出す、両チームの成績の表（左のチーム｜項目｜右のチーム） */
+function versusStatsHtml(a: MatchResult, b: MatchResult): string {
+  const rows: [string, keyof MatchResult][] = [
+    ["与えたダメージ", "dmg"],
+    ["最大コンボ", "maxCombo"],
+    ["投入", "put"],
+    ["受け皿へ", "won"],
+    ["サイド落ち", "side"],
+    ["スキル", "skill"],
+  ];
+  return (
+    `<div class="stats versus">` +
+    `<div class="row head show"><span class="l">${teamLabel(0)}</span><span class="name"></span><span class="r">${teamLabel(1)}</span></div>` +
+    rows.map(([name, k]) => `<div class="row"><b class="l" data-v="${a[k]}">0</b><span class="name">${name}</span><b class="r" data-v="${b[k]}">0</b></div>`).join("") +
+    `</div>`
+  );
+}
+
+/** 結果の画面に出す、人のチームの成績の表（数字は countUpStats で 0 から数えあげる） */
 function resultStatsHtml(r: MatchResult): string {
   const rows: [string, number, string][] = [
     ["与えたダメージ", r.dmg, ""],
@@ -3673,28 +4069,30 @@ function resultStatsHtml(r: MatchResult): string {
 
 /** 成績の行を 1 行ずつ出し、数字を 0 から数えあげる（数え終えるたびに「ピッ」と鳴らす） */
 function countUpStats(root: HTMLElement): void {
-  const rows = [...root.querySelectorAll<HTMLElement>(".stats .row")];
+  const rows = [...root.querySelectorAll<HTMLElement>(".stats .row:not(.head)")];
   rows.forEach((row, k) => {
     window.setTimeout(() => {
       if (!row.isConnected) return;
       row.classList.add("show");
-      const b = row.querySelector<HTMLElement>("b")!;
-      const v = Number(b.dataset.v);
-      const t0 = performance.now();
-      const dur = v > 0 ? 450 : 0;
-      const tick = (now: number) => {
-        if (!b.isConnected) return;
-        const k2 = dur > 0 ? Math.min(1, (now - t0) / dur) : 1;
-        b.textContent = String(Math.round(v * (1 - (1 - k2) ** 3)));
-        if (k2 < 1) requestAnimationFrame(tick);
-        else playTally();
-      };
-      requestAnimationFrame(tick);
+      // 人どうしの試合では、1 行に左右のチームの 2 つの数字がある（音は 1 行に 1 回だけ鳴らす）
+      row.querySelectorAll<HTMLElement>("b").forEach((b, j) => {
+        const v = Number(b.dataset.v);
+        const t0 = performance.now();
+        const dur = v > 0 ? 450 : 0;
+        const tick = (now: number) => {
+          if (!b.isConnected) return;
+          const k2 = dur > 0 ? Math.min(1, (now - t0) / dur) : 1;
+          b.textContent = String(Math.round(v * (1 - (1 - k2) ** 3)));
+          if (k2 < 1) requestAnimationFrame(tick);
+          else if (j === 0) playTally();
+        };
+        requestAnimationFrame(tick);
+      });
     }, 500 + k * 280);
   });
 }
 /**
- * 勝負をつける（winner：0 が 1P、1 が CPU、2 が引き分け）
+ * 勝負をつける（winner：0 が左のチーム、1 が右のチーム、2 が引き分け）
  * @param delay 結果を出すまでの秒数（KO のときは、スクリーンへ寄せたカメラが戻ってから出す）
  */
 function endGame(winner: 0 | 1 | 2, reason: string, delay = 2.2): void {
@@ -3710,65 +4108,71 @@ function endGame(winner: 0 | 1 | 2, reason: string, delay = 2.2): void {
   screen.owner = -1;
   hideBanner();
   hideTurnResult();
-  const [label, cls] = winner === 2 ? ["DRAW", "draw"] : winner === 0 ? ["YOU WIN!", "win"] : ["YOU LOSE…", "over"];
-  // 大会を通した 1P チームの成績に、この試合の分を足す（優勝の表彰の画面に出す）
-  const mine = membersOf(0);
-  const sum = (arr: number[]) => mine.reduce((a, i) => a + arr[i], 0);
-  const result = {
-    dmg: sum(stats.dmg),
-    maxCombo: Math.max(...mine.map((i) => stats.maxCombo[i])),
-    put: sum(stats.put),
-    won: sum(stats.won),
-    side: sum(stats.side),
-    skill: sum(stats.skill),
-  };
-  tourStats.dmg += result.dmg;
-  tourStats.maxCombo = Math.max(tourStats.maxCombo, result.maxCombo);
-  tourStats.put += result.put;
-  tourStats.won += result.won;
-  tourStats.side += result.side;
-  tourStats.skill += result.skill;
-  tourStats.ko += membersOf(1).filter((i) => fighters[i].hp <= 0).length;
+  // 試合の結果の見出し。人が 1 人のときは、これまでどおり「YOU WIN!」「YOU LOSE…」。
+  // 人が 2 人以上のときは「1P の勝ち！」のように、勝ったチームの人の番号を出す（人のチームが CPU に負けたら「2P の負け…」）
+  const hasPlayer = (team: 0 | 1) => slotsOf(team).some((i) => matchPlayers[i] > 0);
+  let label = "DRAW";
+  let cls = "draw";
+  if (winner !== 2) {
+    const loser = otherTeam(winner);
+    if (HUMANS === 1) [label, cls] = hasPlayer(winner) ? ["YOU WIN!", "win"] : ["YOU LOSE…", "over"];
+    else if (hasPlayer(winner)) [label, cls] = [`${teamLabel(winner)} の勝ち！`, "win"];
+    else [label, cls] = [`${teamLabel(loser)} の負け…`, "over"];
+  }
+  // 勝ったチームに人がいれば、勝ったときの音とお祝いにする
+  const happy = winner !== 2 && hasPlayer(winner);
+  // 大会を通した人の組ごとの成績に、この試合の分を足す（優勝の表彰の画面に出す）
+  const results = ([0, 1] as const).map((team) => matchResultOf(membersOf(team)));
+  for (const team of [0, 1] as const) {
+    const entry = matchEntrants[team];
+    if (!hasPlayer(team) || entry < 0) continue;
+    const r = results[team];
+    const st = tourStats.get(entry) ?? newTourStat();
+    st.dmg += r.dmg;
+    st.maxCombo = Math.max(st.maxCombo, r.maxCombo);
+    st.put += r.put;
+    st.won += r.won;
+    st.side += r.side;
+    st.skill += r.skill;
+    st.ko += membersOf(otherTeam(team)).filter((i) => fighters[i].hp <= 0).length;
+    tourStats.set(entry, st);
+  }
   window.setTimeout(() => {
-    if (winner === 0) playVictory();
+    if (happy) playVictory();
     else playDefeat();
   }, delay * 500);
   window.setTimeout(() => {
+    // 勝った組が人の組で、決勝なら優勝の表彰へ。引き分けは同じ 2 組で再試合
+    const final = tour.round >= 2 && winner !== 2 && hasPlayer(winner);
     let button = "";
     if (DEMO) button = `<div class="demoNote"></div>`; // デモはボタンを置かず、数秒後に自動で進める
-    else if (winner === 0) button = tour.round >= 2 ? `<button id="next">優勝の表彰へ</button>` : `<button id="next">トーナメント表へ</button>`;
     else if (winner === 2) button = `<button id="retry">再試合</button>`;
-    else button = `<button id="next">トーナメント表へ</button>`;
+    else button = final ? `<button id="next">優勝の表彰へ</button>` : `<button id="next">トーナメント表へ</button>`;
+    // 成績：両方のチームに人がいるときは左右に並べ、片方だけなら人のチームの分を出す
+    const stats = hasPlayer(0) && hasPlayer(1) ? versusStatsHtml(results[0], results[1]) : resultStatsHtml(results[hasPlayer(1) ? 1 : 0]);
     dialogEl.innerHTML =
       `<div class="label ${cls}">${label}</div>` +
       `<div class="text">${reason}</div>` +
-      resultStatsHtml(result) +
+      stats +
       `<div class="buttons">${button}</div>`;
     // バトルの結果は、画面の下寄せにして背景を薄くし、上のスクリーンの勝ちポーズと台のコインシャワーが見えるようにする
     dialogEl.classList.add("on", "battleResult");
     countUpStats(dialogEl);
     screen.celebrate = true; // 結果が出てから、勝ったキャラが喜ぶ（スクリーンの真ん中に出て、花火が上がる）
     // 勝ったときは、払い出し口から台へコインを降らせて祝う（試合はもう終わっているので、手持ちには入らない）
-    if (winner === 0) payoutLeft += VICTORY_COINS;
+    if (happy) payoutLeft += VICTORY_COINS;
+    const mine = membersOf(0).map((i) => fighters[i].char);
     const opp = membersOf(1).map((i) => fighters[i].char);
     const goNext = () => {
       dialogEl.classList.remove("on", "battleResult");
-      resolveOtherMatches(tour.round, winner === 0);
-      if (winner === 0) {
-        tour.round++;
-        // 次の回戦で、1P の試合より左の試合は先に行われる
-        if (tour.round < 3) resolveOtherMatches(tour.round, false, true);
-      } else {
-        // 負けたら、残りの試合もくじで決めて、優勝者まで見せる
-        tour.out = true;
-        tour.lostRound = tour.round;
-        for (let r = tour.round + 1; r < 3; r++) resolveOtherMatches(r, false);
-      }
+      // この試合の勝者を表に書き、次の人の試合へ進める（その前の CPU 同士の試合は、くじで決める）
+      roundWinners(tour.round)[tour.match] = matchEntrants[winner as 0 | 1];
+      advanceTournament();
       showBracket();
     };
     const retry = () => {
       dialogEl.classList.remove("on", "battleResult");
-      startMatch(opp);
+      startMatch(opp, mine);
     };
     dialogEl.querySelector("#next")?.addEventListener("click", goNext);
     dialogEl.querySelector("#retry")?.addEventListener("click", retry);
@@ -3814,10 +4218,11 @@ function resetTable(): void {
 let matchCount = 0;
 
 /**
- * 試合を始める（相手は CPU の組）
- * @param me 1P の側の組（自動対戦のときだけ指定する。省略するとトーナメントの 1P の組）
+ * 試合を始める（だれが人かは、先に setMatchPlayers で決めておく）
+ * @param cpu 右のチームの組
+ * @param me 左のチームの組
  */
-function startMatch(cpu: Entry, me: Entry = tour.entrants[tour.player]): void {
+function startMatch(cpu: Entry, me: Entry): void {
   if (matchCount > 0) resetTable();
   matchCount++;
   for (const k of Object.keys(stats) as (keyof typeof stats)[]) stats[k].fill(0);
@@ -3842,7 +4247,10 @@ function startMatch(cpu: Entry, me: Entry = tour.entrants[tour.player]): void {
   clock = 0;
   half = 0;
   owner = -1;
-  selectedTarget = -1;
+  chosenTarget.fill(-1);
+  lastHuman = -1;
+  handoffFrom = -1;
+  hideHandoff();
   turnTarget = -1;
   mods.length = 0;
   hideTurnResult();
@@ -3880,7 +4288,7 @@ function startMatch(cpu: Entry, me: Entry = tour.entrants[tour.player]): void {
   phaseTime = 0;
   // 試合の始まりは、スクリーンでは「VS」だけを見せる（文字を減らす）
   screen.message = "";
-  showBanner(ROUND_NAMES[tour.round], `${entryName(me)} VS ${entryName(cpu)}`, 0);
+  showBanner(roundName(), `${entryName(me)} VS ${entryName(cpu)}`, 0);
   playFanfare();
   last = performance.now();
 }
@@ -3888,26 +4296,60 @@ function startMatch(cpu: Entry, me: Entry = tour.entrants[tour.player]): void {
 // ---------------------------------------------------------------
 // キャラクター選択
 // ---------------------------------------------------------------
-/** バトルモードの URL（ids は 1P のキャラ。ダブルスでは 1P とバディ。空ならキャラ選択から） */
-function battleUrl(ids: CharId[]): string {
-  let url = `${location.pathname}?battle`;
-  if (DOUBLES) url += "&mode=doubles";
+/** バトルモードの URL（picks は選んだキャラ（PICK_ORDER の順）。空ならキャラ選択から） */
+function battleUrl(picks: CharId[]): string {
+  let url = `${location.pathname}?battle&vs=${LINEUP}`;
   if (DEMO) url += "&demo";
-  if (ids[0]) url += `&char=${ids[0]}`;
-  if (ids[1]) url += `&buddy=${ids[1]}`;
+  if (picks.length > 0) url += `&chars=${picks.join(",")}`;
   return url;
 }
 
 /**
- * キャラクター選択。ダブルスでは、自分のキャラを選んだあとに、バディ（CPU が動かす味方）を選ぶ
- * @param mine 選び終えた自分のキャラ（バディを選ぶ画面のとき）
+ * キャラを選ぶ順（選手の番号）。人の番号の順（1P → 2P → …）に選ぶ。
+ * 人が 1 人のダブルスでは、そのあとにバディ（CPU が動かす味方）を選ぶ。ほかの CPU のキャラはくじで決める
  */
-function showCharSelect(mine: CharId | null = null): void {
+const PICK_ORDER: number[] = (() => {
+  const order = PLAYERS.map((_, i) => i)
+    .filter((i) => PLAYERS[i] > 0)
+    .sort((a, b) => PLAYERS[a] - PLAYERS[b]);
+  if (DOUBLES && HUMANS === 1) order.push(2);
+  return order;
+})();
+
+/** キャラ選択の上に出す、割り当ての列（左のチーム VS 右のチーム。選び終えたキャラと、いま選んでいる人を示す） */
+function lineupBarHtml(picks: CharId[]): string {
+  const step = picks.length;
+  const chip = (i: number) => {
+    const k = PICK_ORDER.indexOf(i);
+    const picked = k >= 0 && k < step ? CHARS[picks[k]].name : "";
+    // CPU のキャラ：人と組む CPU はくじ（おまかせ）。人のいないチームは、大会の相手（CPU の組）
+    const withHuman = slotsOf((i % 2) as 0 | 1).some((j) => PLAYERS[j] > 0);
+    const rest = k >= 0 ? "？" : withHuman ? "おまかせ" : "大会の相手";
+    const now = k === step ? " now" : "";
+    const cpu = PLAYERS[i] > 0 ? "" : " cpu";
+    return `<span class="slot t${i % 2}${now}${cpu}"><b>${lineupLabel(i)}</b>${picked || rest}</span>`;
+  };
+  const side = (team: 0 | 1) => `<span class="team">${slotsOf(team).map(chip).join("")}</span>`;
+  return `<div class="lineupBar">${side(0)}<span class="vs">VS</span>${side(1)}</div>`;
+}
+
+/**
+ * キャラクター選択。選ぶ人ごとに 1 回ずつ出す（PICK_ORDER の順）
+ * @param picks 選び終えたキャラ（PICK_ORDER の順）
+ */
+function showCharSelect(picks: CharId[] = []): void {
   phase = "select";
   document.body.classList.add("titleMode");
+  const step = picks.length;
+  const me = PICK_ORDER[step];
+  const team = me % 2;
+  // 同じチームの人がもう選んだキャラは選べない（相手のチームと同じキャラは選べる。後から選んだ方を色違いにする）
+  const taken = PICK_ORDER.slice(0, step)
+    .map((f, k) => (f % 2 === team ? picks[k] : null))
+    .filter((id): id is CharId => !!id);
   const el = document.createElement("div");
   el.id = "charSelect";
-  const ids = mine ? CHAR_IDS.filter((id) => id !== mine) : CHAR_IDS;
+  const ids = CHAR_IDS.filter((id) => !taken.includes(id));
   const cards = ids.map((id) => {
     const c = CHARS[id];
     // 能力は文字の代わりに記号で示す（マウスを乗せると名前が出る）
@@ -3928,44 +4370,54 @@ function showCharSelect(mine: CharId | null = null): void {
       `</button>`
     );
   }).join("");
-  // 見出し：シングルスは「キャラクター選択」、ダブルスは 2 段階（自分 → バディ）
+  // 見出し：人が 1 人のシングルスは「キャラクター選択」。人が 1 人のダブルスは 2 段階（自分 → バディ）。
+  // 人が 2 人以上のときは「2P のキャラを選択」のように、選ぶ人の番号をチームの色で出し、割り当ての列を添える
   let title = "キャラクター選択";
-  let step = "";
-  if (DOUBLES) {
+  let sub = "";
+  if (HUMANS === 1 && DOUBLES) {
+    const mine = picks[0];
     title = mine ? "バディを選択" : "あなたのキャラを選択";
-    step = mine
+    sub = mine
       ? `<div class="step"><span class="mine">あなた：${CHARS[mine].name}</span> ＋ いっしょに戦うバディ（CPU が動かします）を選んでください</div>`
       : `<div class="step">ダブルス（2 対 2）：まず、あなたが動かすキャラを選んでください</div>`;
+  } else if (HUMANS > 1) {
+    title = `<span class="who t${team}">${lineupLabel(me)}</span> のキャラを選択`;
+    sub = lineupBarHtml(picks);
   }
   el.innerHTML =
     `<h1>${title}</h1>` +
-    step +
+    sub +
     // 記号の凡例（初めて遊ぶときに迷わないように）
     `<div class="legend"><span><i class="pip"></i>1 ターンに投入できる枚数</span><span>♥ HP</span><span>⚔ 攻撃</span><span>🛡 防御</span><span>💨 回避</span><span>⚡ 素早さ</span></div>` +
     `<div class="cards">${cards}</div>` +
-    `<div class="buttons">${mine ? `<button id="backChar">自分のキャラを選び直す</button>` : ""}<button id="backMenu">メニューへ戻る</button></div>`;
+    `<div class="buttons">${step > 0 ? `<button id="backChar">ひとつ前に戻る</button>` : ""}<button id="backMenu">メニューへ戻る</button></div>`;
   document.body.appendChild(el);
   el.querySelectorAll<HTMLButtonElement>(".card").forEach((card) => {
     card.querySelector(".pic")!.appendChild(makePortrait(card.dataset.id as CharId, 4));
     card.addEventListener("click", () => {
       unlockAudio();
       el.remove();
-      const id = card.dataset.id as CharId;
-      if (DOUBLES && !mine) {
-        // ダブルス：続けてバディを選ぶ
+      const next = [...picks, card.dataset.id as CharId];
+      if (next.length < PICK_ORDER.length) {
+        // 続けて、次の人（またはバディ）が選ぶ
         playReelStop();
-        showCharSelect(id);
+        showCharSelect(next);
         return;
       }
-      createTournament(mine ? [mine, id] : [id]);
-      showBracket();
+      startFromPicks(next);
     });
   });
   el.querySelector("#backChar")?.addEventListener("click", () => {
     el.remove();
-    showCharSelect();
+    showCharSelect(picks.slice(0, -1));
   });
   el.querySelector("#backMenu")!.addEventListener("click", () => (location.href = location.pathname));
+}
+
+/** 全員がキャラを選び終えたら、トーナメントを作って表を出す */
+function startFromPicks(picks: CharId[]): void {
+  createTournament(picks);
+  showBracket();
 }
 
 // ---------------------------------------------------------------
@@ -4141,7 +4593,10 @@ if (import.meta.env.DEV) {
     // 調整用：結果の画面を出さずに、同じ相手ともう 1 試合する
     rematch: () => {
       dialogEl.classList.remove("on", "battleResult");
-      startMatch(membersOf(1).map((i) => fighters[i].char));
+      startMatch(
+        membersOf(1).map((i) => fighters[i].char),
+        membersOf(0).map((i) => fighters[i].char),
+      );
     },
     aim: (deg: number) => launchers[0].setAim(THREE.MathUtils.degToRad(deg)),
     world,
@@ -4155,8 +4610,8 @@ if (import.meta.env.DEV) {
     get screen() {
       return screen;
     },
-    target: (i: number) => (selectedTarget = i),
-    state: () => ({ phase, koBlend, koHold, half, clock, turn: turnNumber(), owner, selectedTarget, turnTarget, drops, maxDrops, combo, turnLeft, phaseTime, quietTime, coins: coins.length, payoutLeft, pendingHits, turnCoins: turnCoins.length, rushLeft, rushDrop }),
+    target: (i: number) => (chosenTarget[Math.max(0, controller())] = i),
+    state: () => ({ phase, koBlend, koHold, half, clock, turn: turnNumber(), owner, selectedTarget: selectedTarget(), controller: controller(), turnTarget, drops, maxDrops, combo, turnLeft, phaseTime, quietTime, coins: coins.length, payoutLeft, pendingHits, turnCoins: turnCoins.length, rushLeft, rushDrop }),
     /** 指定した秒数だけ、ゲームの進行（物理・CPU・ターン）を一気に進める */
     run: (sec: number) => {
       for (let t = 0; t < sec; t += STEP) {
@@ -4170,9 +4625,9 @@ if (import.meta.env.DEV) {
         updateCamera(STEP);
       }
     },
-    drop: () => requestDrop(0),
+    drop: () => requestDrop(owner),
     endInput: () => finishInput("end"),
-    skill: () => useSkill(0),
+    skill: () => useSkill(owner),
     setSp: (side: 0 | 1, n: number) => (fighters[side].sp = n),
     setHp: (side: 0 | 1, n: number) => {
       fighters[side].hp = n;
@@ -4436,22 +4891,22 @@ function syncMeshes(): void {
   coinMesh.instanceMatrix.needsUpdate = true;
 }
 
-// ?battle&char=panda のようにキャラが決まっていれば（「同じキャラでもう一度」のとき）、選択を飛ばしてトーナメント表から始める
-// （ダブルスは ?battle&mode=doubles&char=panda&buddy=cat のように、バディも決まっているとき）
-const presetChar = urlParams.get("char") as CharId | null;
-const presetBuddy = urlParams.get("buddy") as CharId | null;
-const presetOk = !!presetChar && CHAR_IDS.includes(presetChar);
-const buddyOk = !!presetBuddy && CHAR_IDS.includes(presetBuddy) && presetBuddy !== presetChar;
+// ?battle&vs=1-2&chars=panda,cat のようにキャラが決まっていれば（「同じキャラでもう一度」のとき）、
+// 選択を飛ばしてトーナメント表から始める（キャラはキャラを選ぶ順（PICK_ORDER）に並べる）。
+// これまでの ?battle&char=panda、?battle&mode=doubles&char=panda&buddy=cat も読む
+const presetPicks = (urlParams.get("chars")?.split(",") ?? [urlParams.get("char"), urlParams.get("buddy")].filter((x) => !!x)) as CharId[];
+/** 決まっているキャラが使えるか（人数分そろっていて、同じチームで同じキャラを選んでいない） */
+const presetOk =
+  presetPicks.length === PICK_ORDER.length &&
+  presetPicks.every((id) => CHAR_IDS.includes(id)) &&
+  presetPicks.every((id, k) => !presetPicks.some((id2, k2) => k2 !== k && id2 === id && PICK_ORDER[k2] % 2 === PICK_ORDER[k] % 2));
 if (SIM) startSim();
 else if (DEMO) {
-  // デモ：1P（ダブルスはバディも）のキャラを、くじで選ぶ
-  createTournament(shuffle([...CHAR_IDS]).slice(0, DOUBLES ? 2 : 1));
+  // デモ：キャラを選ぶ人（とバディ）のキャラを、くじで選ぶ（デモでは、人の番も CPU が動かす）
+  createTournament(shuffle([...CHAR_IDS]).slice(0, PICK_ORDER.length));
   showBracket();
-} else if (presetOk && !DOUBLES) {
-  createTournament([presetChar]);
-  showBracket();
-} else if (presetOk && buddyOk) {
-  createTournament([presetChar, presetBuddy]);
+} else if (presetOk) {
+  createTournament(presetPicks);
   showBracket();
 } else showCharSelect();
 if (!SIM) requestAnimationFrame(frame);
