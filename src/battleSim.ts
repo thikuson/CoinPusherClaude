@@ -1,7 +1,7 @@
 // バトルモードの調整用の自動対戦（?battle&sim=回数）
 
 import { CHARS, CHAR_IDS, type CharId } from "./battleChars";
-import { SIM_ROUNDS, STEP, urlParams } from "./battleConfig";
+import { SIM_CPU_LEVELS, SIM_ROUNDS, STEP, urlParams } from "./battleConfig";
 import { bs, stats, turnNumber } from "./battleState";
 import { camera, renderer, scene } from "./battleBoard";
 import { stepPhysics } from "./battlePhysics";
@@ -39,6 +39,8 @@ const simShard = (() => {
 })();
 const simQueue: [CharId, CharId][] = []; // これから行う試合（[左, 右]）
 const simResults: SimResult[] = [];
+/** 結果を保存する名前（CPU の強さを指定したときは、強さごとに分ける） */
+const simKey = `simResults_${simShard.k}_${simShard.m}${urlParams.has("cpu") ? `_cpu${SIM_CPU_LEVELS.join("-")}` : ""}`;
 let simTotal = 0;
 let simTicks = 0; // いまの試合で進めた物理のステップ数
 let simNext = false; // 勝負がついたので、次の試合へ進む
@@ -75,7 +77,7 @@ export function startSim(): void {
   // 開発中にファイルを保存するとページが読み込み直されるので、保存済みの結果があれば、その続きから行う
   // （試合の順番は毎回同じ。新しく集計し直すときは、localStorage の simResults_k_m を消してから開く）
   try {
-    const saved = JSON.parse(localStorage.getItem(`simResults_${simShard.k}_${simShard.m}`) ?? "[]") as SimResult[];
+    const saved = JSON.parse(localStorage.getItem(simKey) ?? "[]") as SimResult[];
     const n = Math.min(saved.length, simQueue.length);
     simResults.push(...saved.slice(0, n));
     simQueue.splice(0, n);
@@ -119,7 +121,7 @@ export function simRecord(winner: 0 | 1 | 2, reason: string, how?: SimResult["ho
     gameSec: Math.round(simTicks * STEP),
   });
   try {
-    localStorage.setItem(`simResults_${simShard.k}_${simShard.m}`, JSON.stringify(simResults));
+    localStorage.setItem(simKey, JSON.stringify(simResults));
   } catch {
     // 保存できなくても、集計は画面と window.simResults に残る
   }
@@ -190,6 +192,12 @@ function simDraw(done: boolean): void {
   const min = (performance.now() - simStartedAt) / 60000;
   let text = `自動対戦 ${simResults.length} / ${simTotal} 試合（${min.toFixed(1)} 分）${done ? "　完了" : ""}\n`;
   if (!done && bs.fighters) text += `いま：${bs.fighters[0].char.name} 対 ${bs.fighters[1].char.name}　TURN ${turnNumber()}　HP ${bs.fighters[0].hp} / ${bs.fighters[1].hp}　手持ち ${bs.fighters[0].hand} / ${bs.fighters[1].hand}\n`;
+  if (urlParams.has("cpu")) {
+    // 強さの違う CPU を戦わせたときは、左（強さ ${SIM_CPU_LEVELS[0]}）の勝率を出す（キャラは左右を入れ替えて戦うので、キャラの差は打ち消し合う）
+    const n = simResults.length;
+    const w = simResults.filter((r) => r.winner === "a").length + simResults.filter((r) => r.winner === "draw").length / 2;
+    text += `CPU の強さ：左 ${SIM_CPU_LEVELS[0]} 対 右 ${SIM_CPU_LEVELS[1]}　左の勝率 ${n ? ((w / n) * 100).toFixed(0) : "-"}%（${n} 試合）\n`;
+  }
   text += `\nキャラ       試合 勝率   勝(KO/手/判) 負(KO/手) 引分 スキル/試合\n`;
   for (const r of rows) {
     text += `${r.name.padEnd(5, "　")} ${pad(r.n, 4)} ${pad(r.pct.toFixed(0), 4)}%  ${pad(r.w, 3)}(${r.ko}/${r.empty}/${r.judge})  ${pad(r.n - r.w - r.d, 3)}(${r.koLoss}/${r.emptyLoss})  ${pad(r.d, 3)}  ${r.sk.toFixed(1)}\n`;

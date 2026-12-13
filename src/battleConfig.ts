@@ -31,6 +31,14 @@ export const HUMANS = Math.max(...PLAYERS);
  */
 export const SIM_ROUNDS = DOUBLES ? 0 : Math.max(0, Math.floor(Number(urlParams.get("sim") ?? 0) || 0));
 export const SIM = SIM_ROUNDS > 0;
+/**
+ * 自動対戦での CPU の強さ（?battle&sim=回数&cpu=2-0 のように「左-右」で書く。0〜2。なければ両方 0）。
+ * 強さの違う CPU を戦わせて、強さの差を勝率で確かめるのに使う
+ */
+export const SIM_CPU_LEVELS: [number, number] = (() => {
+  const m = /^([0-2])-([0-2])$/.exec(urlParams.get("cpu") ?? "");
+  return m ? [Number(m[1]), Number(m[2])] : [0, 0];
+})();
 /** デモ（?battle&demo）。操作は受け付けず（一時停止と音の設定だけは使える）、トーナメントを自動で進める */
 export const DEMO = !SIM && urlParams.has("demo");
 /** デバッグ（?battle&debug）。試合中に数字キーで HP・SP をすぐに変えられる（フリーモードの ?debug と同じ条件で有効にする） */
