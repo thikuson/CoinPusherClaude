@@ -168,6 +168,8 @@ export function launchFallTrails(): void {
     const c = bs.combo;
     stats.maxCombo[att] = Math.max(stats.maxCombo[att], c);
     bs.turnMaxCombo = Math.max(bs.turnMaxCombo, c);
+    // コンボの数は、攻撃の演出（順番待ちで遅れる）を待たずに、落ちた瞬間に出す
+    bs.screen.showCombo(teamOf(att), c);
     if (c === RUSH_COMBO && !bs.rushDone) {
       bs.rushDone = true;
       // 10 コンボごと：コインラッシュ。スクリーンからコインがどっと降り、しばらくプッシャーが速くなる

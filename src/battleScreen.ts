@@ -90,7 +90,9 @@ const INFO_SIZE = 44; // スクリーンは画面の上で小さく映るので�
 const INFO_MAX = 2; // お知らせの列に同時に出す数
 const DMG_SIZE = 92;
 const DMG_MAX = 2; // ダメージの列に同時に出す数（古い方は小さく上へずれて消える）
-const COMBO_SHOW_TIME = 1.6; // 最後に当たってから、コンボの数を出しておく秒数
+// 最後にコインが落ちてから、コンボの数を出しておく秒数（コンボが途切れるまでの秒数 COMBO_WINDOW と同じにして、
+// 数が出ている間はコンボが続いている、とわかるようにする）
+const COMBO_SHOW_TIME = 1.5;
 
 /** こぼれ落ちるコイン（攻撃を受けたキャラから飛び出し、床の下へ落ちていく） */
 interface SpillCoin {
@@ -321,6 +323,15 @@ export class BattleScreen {
   }
 
   /**
+   * 真ん中にコンボの数を出す（コインが受け皿に落ちて数えた瞬間に呼ぶ）。
+   * 攻撃の演出は順番待ちで遅れて再生されるので、当たった瞬間ではなく、数えた瞬間に出して、台の上の動きと数を合わせる。
+   * 2 未満（コンボが途切れて数え直した）ときは、前の数をすぐに消す
+   */
+  showCombo(side: 0 | 1, n: number): void {
+    this.combo = n >= 2 ? { side, n, time: 0 } : null;
+  }
+
+  /**
    * 攻撃の演出を順番待ちに加える。
    * 動きを始めるときに prepare を呼んで、相手とダメージを決める（null を返したら、その攻撃は取りやめる）。
    * 当たった瞬間に、決めた中身の onImpact が呼ばれる（そこで HP を減らす）
@@ -528,8 +539,6 @@ export class BattleScreen {
           this.impacts.push({ x: ds.x + dir * 40 * k, y: ds.feet - (a.motion === "kick" ? 150 : 190) * k, big: false, time: 0 });
           this.pushFloat(`dmg${def}`, ds.x, this.dmgY(def), p.text, "#ffe040", this.dmgSize, false, 1.1, DMG_MAX);
         }
-        // コンボの数は、浮かぶ文字にせず、真ん中に 1 つだけ出して数を更新する
-        if (a.combo >= 2) this.combo = { side: teamOf(a.attacker), n: a.combo, time: 0 };
         p.onImpact();
       }
       if (a.time >= a.duration) this.attacks.shift();
@@ -850,7 +859,7 @@ export class BattleScreen {
     g.restore();
   }
 
-  /** 真ん中（VS の位置）にコンボの数を大きく出す。当たるたびに弾む */
+  /** 真ん中（VS の位置）にコンボの数を大きく出す。コインが落ちて数が増えるたびに弾む */
   private drawCombo(c: { side: 0 | 1; n: number; time: number }): void {
     const g = this.g;
     const k = c.time;
