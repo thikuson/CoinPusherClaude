@@ -421,6 +421,25 @@ body:has(#loading) #hud {
   cursor: pointer;
 }
 
+/* 一時停止の画面の全画面の切り替え（スマホ・タブレットだけ。src/fullscreen.ts） */
+#pauseOverlay .fsToggle {
+  height: 40px;
+  padding: 0 18px;
+  border-radius: 10px;
+  border: 2px solid #8fd0ff;
+  background: linear-gradient(#2a70c0, #1a3c80);
+  color: #fff;
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: bold;
+  cursor: pointer;
+}
+
+#pauseOverlay .fsToggle.active {
+  border-color: #c0c0d0;
+  background: linear-gradient(#5a5a70, #33334a);
+}
+
 /* メニューへ戻るかを聞く画面の見出し（ほかの画面の大きな文字より小さくする） */
 #dialog .label.menuAsk {
   font-size: 34px;

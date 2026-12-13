@@ -45,6 +45,7 @@ import { createCoinMaterials } from "./coinTexture";
 import { GainTrails, type ScreenPoint } from "./gainTrails";
 import { BattleScreen } from "./battleScreen";
 import { CHARS, CHAR_IDS, type CharDef, type CharId, getSprite, makePortrait, variantOf } from "./battleChars";
+import { createFullscreenButton } from "./fullscreen";
 import { acceptsBoardPointer, createTouchPad, usesTouchPad } from "./touchPad";
 
 const urlParams = new URLSearchParams(location.search);
@@ -2418,6 +2419,9 @@ controlsEl.appendChild(menuBtn);
 menuBtn.addEventListener("click", () => {
   location.href = location.pathname;
 });
+// スマホ・タブレットでは、全画面の切り替えボタンも並べる
+const fsBtn = createFullscreenButton();
+if (fsBtn) controlsEl.appendChild(fsBtn);
 
 /** 上の段：左右のキャラの枠（HP・手持ち・SP）と、真ん中のターン数・時計 */
 function buildTop(): void {

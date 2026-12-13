@@ -18,6 +18,7 @@ import { createCoinMaterials } from "./coinTexture";
 import { PAYOUTS, STOCK_MAX, SYMBOL_NAMES, SlotScreen } from "./slot";
 import { JackpotBowl, type Pocket } from "./jackpot";
 import { GainTrails, type ScreenPoint } from "./gainTrails";
+import { createFullscreenButton } from "./fullscreen";
 import { acceptsBoardPointer, createTouchPad, usesTouchPad } from "./touchPad";
 
 // 動作モード（URL の末尾で切り替える）
@@ -3027,6 +3028,9 @@ const pauseMenuBtn = document.createElement("button");
 pauseMenuBtn.className = "toMenu";
 pauseMenuBtn.textContent = "メニューへ";
 pauseOverlay.appendChild(pauseMenuBtn);
+// スマホ・タブレットでは、一時停止の画面に全画面の切り替えボタンも置く
+const pauseFsBtn = createFullscreenButton();
+if (pauseFsBtn) pauseOverlay.appendChild(pauseFsBtn);
 pauseMenuBtn.addEventListener("click", () => {
   unlockAudio();
   confirmToMenu();
