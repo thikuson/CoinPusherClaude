@@ -11,6 +11,8 @@
 //   HP・手持ち・SP は 1 人ずつ別に持ち、2 人とも倒れた（または手持ちが尽きた）チームの負け
 // ・デモ（?battle&demo、ダブルスは ?battle&mode=doubles&demo）では、キャラをくじで選び、1P の番も CPU が動かして、
 //   トーナメントを自動で進める。終わったら、キャラを選び直して最初からやり直す
+// ・デバッグ（?battle&debug、ダブルスは ?battle&mode=doubles&debug）では、試合中に数字キーで状態をすぐに変えられる
+//   （1：全員の HP を 20 にする、2：全員の SP を最大にする）。それ以外は通常どおり遊べる
 import * as THREE from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import RAPIER from "@dimforge/rapier3d-simd-compat";
@@ -57,6 +59,8 @@ const SIM_ROUNDS = DOUBLES ? 0 : Math.max(0, Math.floor(Number(urlParams.get("si
 const SIM = SIM_ROUNDS > 0;
 /** デモ（?battle&demo）。操作は受け付けず（一時停止と音の設定だけは使える）、トーナメントを自動で進める */
 const DEMO = !SIM && urlParams.has("demo");
+/** デバッグ（?battle&debug）。試合中に数字キーで HP・SP をすぐに変えられる（フリーモードの ?debug と同じ条件で有効にする） */
+const DEBUG = !SIM && !DEMO && urlParams.has("debug");
 /** 1P の番も CPU が動かすか（自動対戦とデモ） */
 const AUTO_1P = SIM || DEMO;
 
@@ -2071,6 +2075,11 @@ window.addEventListener("keydown", (ev) => {
     return;
   }
   unlockAudio();
+  // デバッグ：確かめるまでに時間のかかる状態を、数字キーですぐに作る（1：全員の HP を 20、2：全員の SP を最大）
+  if (DEBUG && /^(Digit|Numpad)[12]$/.test(ev.code)) {
+    if (!ev.repeat) debugKey(ev.code.slice(-1) === "1" ? "hp" : "sp");
+    return;
+  }
   if (ev.code === "KeyE") {
     if (!ev.repeat && canEndTurn()) finishInput("end");
     return;
@@ -2089,6 +2098,26 @@ window.addEventListener("keydown", (ev) => {
 });
 window.addEventListener("keyup", (ev) => keys.delete(ev.code));
 window.addEventListener("blur", () => keys.clear());
+
+const DEBUG_HP = 20; // デバッグの 1 キーで、全員の HP をこの値にする
+/** デバッグ用の数字キーの処理。戦える選手の全員（ダブルスでは 4 人）を対象にする */
+function debugKey(kind: "hp" | "sp"): void {
+  // 勝負がついたあと（KO の演出の途中も含む）は変えない。キーの受け付けでも止めているが、念のためここでも確かめる
+  if (phase === "over" || !fighters) return;
+  for (const f of fighters) {
+    if (!alive(f.idx)) continue;
+    if (kind === "hp") {
+      // 早く決着をつけるためなので、HP が 20 より少ないときは増やさない
+      f.hp = Math.min(f.hp, DEBUG_HP);
+      screen.setHp(f.idx, f.hp);
+    } else {
+      f.sp = SP_MAX;
+    }
+  }
+  // 上と下の段の表示（HP・SP のバー、「SP」の光、スキルのボタン）は、updateUi が次のフレームで変化を見つけて描き直す
+  showToast(kind === "hp" ? `デバッグ：全員の HP を ${DEBUG_HP} にしました` : "デバッグ：全員の SP を最大にしました");
+}
+
 // スマホ・タブレット用の「↑」「↓」「投入」ボタン（タッチ操作の端末だけに出す。PC では style.css で隠す）。
 // 試合の間だけ出す（キャラ選択・トーナメント表の間は隠す。updateTouchPad を参照）
 const touchPadEl = DEMO
@@ -3573,6 +3602,15 @@ if (DEMO) {
   badge.className = "battle";
   badge.textContent = "デモ";
   // 一時停止・音・メニューへのボタンの並びの右端に出す
+  controlsEl.appendChild(badge);
+}
+
+// デバッグ：デモと同じ場所（一時停止などのボタンの並びの右端）に、青いしま模様で「デバッグ」とキーの説明を出す
+if (DEBUG) {
+  const badge = document.createElement("div");
+  badge.id = "modeBadge";
+  badge.className = "battle debug";
+  badge.innerHTML = "デバッグ<small>1：HP 20　2：SP 最大</small>";
   controlsEl.appendChild(badge);
 }
 
