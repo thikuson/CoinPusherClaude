@@ -142,15 +142,20 @@ const one = new THREE.Vector3(1, 1, 1);
 let acc = 0;
 
 /**
- * いま早送りで進めてよいか。早送りがオンでも、人がコインを入れている間（持ち時間を数えている間）と、
- * 交代の確認を待っている間は、ふつうの速さで進める
+ * いま早送りで進めてよいか。早送りがオンでも、人の番（コインを入れている間から、最後に入れたコインが落ちきって
+ * 結果が出るまで）と、交代の確認を待っている間は、ふつうの速さで進める
  */
 function fastNow(): boolean {
   return fastForward() && !fastIdle();
 }
-/** 早送りが効かない場面か（人がコインを入れている間と、交代の確認を待っている間） */
+/**
+ * 早送りが効かない場面か（人の番と、交代の確認を待っている間）。
+ * 人の番のあいだ、最後の 1 枚を入れた瞬間に早送りへ切り替えると、プッシャーだけが急に速くなり、
+ * 入れたばかりのコインとの動きがずれて見えるので、人の番が終わって次の番に移るまでは早送りにしない
+ */
 function fastIdle(): boolean {
-  return (bs.phase === "turn" && isHuman(bs.owner)) || bs.waitingHandoff;
+  const humanTurn = isHuman(bs.owner) && (bs.phase === "turn" || bs.phase === "settle" || bs.phase === "result");
+  return humanTurn || bs.waitingHandoff;
 }
 
 function frame(now: number): void {
