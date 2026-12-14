@@ -448,6 +448,8 @@ const soundBtn = document.createElement("button");
 controlsEl.appendChild(soundBtn);
 const fastBtn = document.createElement("button");
 controlsEl.appendChild(fastBtn);
+const guideBtn = document.createElement("button");
+controlsEl.appendChild(guideBtn);
 const menuBtn = document.createElement("button");
 menuBtn.textContent = "メニューへ";
 menuBtn.className = "menuBtn"; // 早送りと押し間違えないよう、少し離して置く（style.css）
@@ -703,6 +705,40 @@ export function fastForward(): boolean {
 /** 早送りが効かない場面（人の番など）では、ボタンを薄くして、いまは効いていないことを示す（押して切り替えることはできる） */
 export function setFastIdle(idle: boolean): void {
   fastBtn.classList.toggle("idle", idle);
+}
+
+// 狙いのガイド（battleGuide.ts）：好みが分かれるので、出すかどうかを選べるようにする。初めは出さない。
+// 切り替えはブラウザーに覚えておく
+const GUIDE_KEY = "coinPusherClaude.guide.v1";
+let guideOn = false;
+try {
+  guideOn = localStorage.getItem(GUIDE_KEY) === "1";
+} catch {
+  // 読めないときは、ガイドなしで始める
+}
+function applyGuide(): void {
+  guideBtn.textContent = guideOn ? "◎ ガイド ON" : "◎ ガイド OFF";
+  guideBtn.classList.toggle("active", guideOn);
+  guideBtn.title = "G キーでも切り替えられます";
+  try {
+    localStorage.setItem(GUIDE_KEY, guideOn ? "1" : "0");
+  } catch {
+    // 保存できなくても、この場の設定としては使える
+  }
+}
+/** 狙いのガイドを出すかどうかを切り替える */
+export function toggleGuide(): void {
+  guideOn = !guideOn;
+  applyGuide();
+}
+applyGuide();
+guideBtn.addEventListener("click", () => {
+  unlockAudio();
+  toggleGuide();
+});
+/** 狙いのガイドを出す設定か */
+export function guideEnabled(): boolean {
+  return guideOn;
 }
 
 export function toggleSound(): void {

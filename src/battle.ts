@@ -40,6 +40,7 @@ import { SKILL_SLIP_TIME, applyDamage, finishInput, gainTrails, launchFallTrails
 import { FAST_SPEED, dialogEl, fastForward, setFastIdle, showBigHit, showTurnResult, updateBand, updateCamera, updateOrderBar, updateUi } from "./battleHud";
 import { updateCpu } from "./battleCpu";
 import { applyKeyTurn, updateTouchPad } from "./battleInput";
+import { updateAimGuide } from "./battleGuide";
 import { advanceBracket, createTournament, showBracket, shuffle, skipBracket, tour } from "./battleTournament";
 import { startMatch } from "./battleMatch";
 import { PICK_ORDER, showCharSelect } from "./battleSelect";
@@ -190,6 +191,7 @@ function frame(now: number): void {
     updateOrderBar(dt * speed);
   }
   updateTouchPad();
+  updateAimGuide(dt);
   setFastIdle(fastIdle());
   updateBand();
   gainTrails.update(animDt);

@@ -7,7 +7,7 @@ import { DEBUG, DEMO, HUMANS, PUSHER_TOP, SP_MAX } from "./battleConfig";
 import { alive, bs, controller, isHuman, teamOf, whoLabel } from "./battleState";
 import { AIM_KEY_SPEED, AIM_NUDGE, type Launcher, MAX_AIM, MIN_AIM, camera, renderer } from "./battleBoard";
 import { canEndTurn, finishInput, requestDrop, useSkill } from "./battleTurn";
-import { hideHandoff, setPaused, showToast, toggleFast, toggleSound } from "./battleHud";
+import { hideHandoff, setPaused, showToast, toggleFast, toggleGuide, toggleSound } from "./battleHud";
 
 // ---------------------------------------------------------------
 // 操作（人。1 台の端末を交代で使うので、どの人も同じ操作で、番の人の投入機を動かす）
@@ -23,7 +23,7 @@ const hitPoint = new THREE.Vector3();
  * いま操作している人が向きを変えられる投入機（その人のチームの投入機。なければ null）。
  * 同じチームの CPU（バディ）が使っている最中は、向きを変えられない
  */
-function aimLauncher(): Launcher | null {
+export function aimLauncher(): Launcher | null {
   if (!bs.launchers) return null;
   const c = controller();
   if (c < 0) return null;
@@ -86,6 +86,10 @@ window.addEventListener("keydown", (ev) => {
   }
   if (ev.code === "KeyF") {
     if (!ev.repeat) toggleFast();
+    return;
+  }
+  if (ev.code === "KeyG") {
+    if (!ev.repeat) toggleGuide();
     return;
   }
   // デモでは、一時停止と音のキーだけを受け付ける（矢印キーなどでページが動かないようにだけしておく）

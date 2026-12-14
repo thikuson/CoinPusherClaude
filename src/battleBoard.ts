@@ -491,6 +491,12 @@ export const MAX_PENDING = 3;
 const EXIT_MAX_SPEED = 8;
 const CHUTE_BOOST = 20;
 const CHUTE_START_SPEED = 4.5;
+/** 投入機のレールの出口（コインが台へ出ていく所）の、水平の位置 */
+export function chuteExitOf(l: Launcher, aim: number): THREE.Vector2 {
+  const dx = Math.cos(aim) * CHUTE_RUN * (l.side === 0 ? 1 : -1);
+  const dz = -Math.sin(aim) * CHUTE_RUN;
+  return new THREE.Vector2(l.pivot.x + dx, l.pivot.z + dz);
+}
 
 const chuteDrop = CHUTE_TOP_Y - CHUTE_END_Y;
 const chuteLen = Math.hypot(CHUTE_RUN, chuteDrop);
