@@ -2,9 +2,9 @@
 
 import * as THREE from "three";
 import { playClink, playThunk } from "./sound";
-import { COIN_R, FRONT_Z, HOOD_BOTTOM, MAX_COINS, PAYOUT_HALF_W, PUSHER_CENTER_Y, PUSHER_HALF_D, PUSHER_PERIOD, PUSHER_TOP, RUSH_SPEED, SIDE_GAP_W, STEP, TABLE_HALF_W, WALL_TOP, WALL_Z } from "./battleConfig";
+import { COIN_R, FRONT_Z, LIVE, HOOD_BOTTOM, MAX_COINS, PAYOUT_HALF_W, PUSHER_CENTER_Y, PUSHER_HALF_D, PUSHER_PERIOD, PUSHER_TOP, RUSH_SPEED, SIDE_GAP_W, STEP, TABLE_HALF_W, WALL_TOP, WALL_Z } from "./battleConfig";
 import { bs, spillQueue, wonCoins } from "./battleState";
-import { BONUS_HALF_H, BONUS_KINDS, BONUS_R, BONUS_RESPAWN, BonusItem, CCD_CHECK_INTERVAL, CCD_SPEED, Y_AXIS, backWallCollider, bonusItems, coins, eventQueue, pickBonusKind, pusherBody, pusherFrontZ, scene, skillMedalQueue, spawnCoin, world } from "./battleBoard";
+import { BONUS_HALF_H, BONUS_KINDS, BONUS_R, BONUS_RESPAWN, BonusItem, CCD_CHECK_INTERVAL, skillMedalTeams, teamOfCoin, CCD_SPEED, Y_AXIS, backWallCollider, bonusItems, coins, eventQueue, pickBonusKind, pusherBody, pusherFrontZ, removeCoinBody, scene, skillMedalQueue, spawnCoin, world } from "./battleBoard";
 import { onBonusWon, onCoinWon, onSideLost, setSlippery } from "./battleTurn";
 
 let skillMedalTimer = 0;
@@ -14,7 +14,10 @@ function stepSkillMedals(): void {
   if (skillMedalQueue.length === 0) return;
   skillMedalTimer -= STEP;
   if (skillMedalTimer > 0) return;
-  const pos = { x: (Math.random() * 2 - 1) * 1.8, y: HOOD_BOTTOM - BONUS_HALF_H - 0.3, z: WALL_Z + BONUS_R + 0.1 };
+  // 同時モードでは、スキルを使ったチームの側（台の左半分か右半分）に落とす（メダルは受け皿の左右どちらに落ちたかで持ち主が決まる）
+  const team = skillMedalTeams[0] ?? -1;
+  const x = LIVE && team >= 0 ? (team === 0 ? -1 : 1) * (0.5 + Math.random() * 1.3) : (Math.random() * 2 - 1) * 1.8;
+  const pos = { x, y: HOOD_BOTTOM - BONUS_HALF_H - 0.3, z: WALL_Z + BONUS_R + 0.1 };
   // ほかのメダルと重なる位置には出さない（少し待ってから、別の位置で出し直す）
   const blocked = bonusItems.some((o) => {
     if (!o.body) return false;
@@ -27,6 +30,7 @@ function stepSkillMedals(): void {
   }
   const kind = BONUS_KINDS.find((k) => k.id === skillMedalQueue[0])!;
   skillMedalQueue.shift();
+  skillMedalTeams.shift();
   const item = new BonusItem(kind, pos);
   item.temp = true;
   bonusItems.push(item);
@@ -82,13 +86,16 @@ let ccdTick = 0;
 
 /** 上の段（プッシャーの上）にコインを 1 枚落とす（ラッシュメダル） */
 function stepRushDrop(): void {
-  if (bs.rushDrop <= 0) return;
+  // 同時モードでは、チームごとに、そのチームの側（台の半分）へ、そのチームの色のコインを降らせる
+  const team = LIVE ? (bs.rushDropTeam[0] > 0 ? 0 : bs.rushDropTeam[1] > 0 ? 1 : -1) : -1;
+  if (LIVE ? team < 0 : bs.rushDrop <= 0) return;
   bs.rushDropTimer -= STEP;
   if (bs.rushDropTimer > 0 || coins.length >= MAX_COINS) return;
   const front = pusherFrontZ(bs.pusherPhase);
+  const halfW = TABLE_HALF_W - SIDE_GAP_W - COIN_R - 0.3;
   const pos = {
     // サイドの落とし口より内側に降らせる（ボーナスでサイド落ちの損をしないように）
-    x: (Math.random() * 2 - 1) * (TABLE_HALF_W - SIDE_GAP_W - COIN_R - 0.3),
+    x: team >= 0 ? (team === 0 ? -1 : 1) * (0.2 + Math.random() * (halfW - 0.2)) : (Math.random() * 2 - 1) * halfW,
     // スクリーンの前の高いところから降らせて、降ってくるのが見えるようにする
     // （低いところから一瞬で出すと、上の段のコインにまぎれて、降ったことに気づきにくい）
     y: PUSHER_TOP + 2.2,
@@ -98,7 +105,8 @@ function stepRushDrop(): void {
   const body = spawnCoin(pos, rot, { x: 0, y: -2, z: 0 });
   if (body) {
     bs.turnCoins.push(body);
-    bs.rushDrop--;
+    if (team >= 0) bs.rushDropTeam[team as 0 | 1]--;
+    else bs.rushDrop--;
     bs.rushDropTimer = 0.12;
   }
 }
@@ -124,10 +132,12 @@ function stepSpill(): void {
 function stepPayout(): void {
   stepSpill();
   stepRushDrop();
-  if (bs.payoutLeft <= 0) return;
+  // 同時モードでは、チームのための払い出し（ごほうび・ゴールドラッシュなど）を、そのチームの側へ、そのチームの色で降らせる
+  const team = LIVE ? (bs.payoutTeam[0] > 0 && (bs.payoutTeam[1] <= 0 || Math.random() < 0.5) ? 0 : bs.payoutTeam[1] > 0 ? 1 : -1) : -1;
+  if (team < 0 && bs.payoutLeft <= 0) return;
   bs.payoutTimer -= STEP;
   if (bs.payoutTimer > 0 || coins.length >= MAX_COINS) return;
-  const x = (Math.random() * 2 - 1) * PAYOUT_HALF_W;
+  const x = team >= 0 ? (team === 0 ? -1 : 1) * (0.3 + Math.random() * (PAYOUT_HALF_W - 0.3)) : (Math.random() * 2 - 1) * PAYOUT_HALF_W;
   const pos = { x, y: HOOD_BOTTOM - COIN_R + 0.15, z: WALL_Z + 0.22 };
   for (const c of coins) {
     const p = c.translation();
@@ -139,7 +149,8 @@ function stepPayout(): void {
   const body = spawnCoin(pos, rot, { x: 0, y: -1.5, z: 0.1 });
   if (body) {
     bs.turnCoins.push(body);
-    bs.payoutLeft--;
+    if (team >= 0) bs.payoutTeam[team as 0 | 1]--;
+    else bs.payoutLeft--;
     // 勝ったあとのコインシャワーは、間を詰めて一気に降らせる
     bs.payoutTimer = bs.phase === "over" ? 0.045 : 0.12;
   }
@@ -195,16 +206,16 @@ export function stepPhysics(): void {
     const won = wonCoins.has(c);
     if (!won && !fellBehind && p.z > FRONT_Z + 0.05 && p.y < -0.25) {
       wonCoins.add(c);
-      if (!bs.warmingUp) onCoinWon({ x: p.x, y: p.y, z: p.z });
+      if (!bs.warmingUp) onCoinWon({ x: p.x, y: p.y, z: p.z }, teamOfCoin(c));
       continue;
     }
     if (p.y < -1.8 || fellBehind) {
       if (!won && !fellBehind && !bs.warmingUp) {
-        if (p.z > FRONT_Z - 0.5) onCoinWon({ x: p.x, y: p.y, z: p.z });
-        else if (Math.abs(p.x) > TABLE_HALF_W - SIDE_GAP_W - 0.3) onSideLost(p);
+        if (p.z > FRONT_Z - 0.5) onCoinWon({ x: p.x, y: p.y, z: p.z }, teamOfCoin(c));
+        else if (Math.abs(p.x) > TABLE_HALF_W - SIDE_GAP_W - 0.3) onSideLost(p, teamOfCoin(c));
       }
       wonCoins.delete(c);
-      world.removeRigidBody(c);
+      removeCoinBody(c);
       coins.splice(i, 1);
     }
   }

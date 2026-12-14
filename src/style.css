@@ -1974,7 +1974,7 @@ body.battleMode #toast {
 }
 
 /* スキルのボタン（1 キャラに 1 つ） */
-#bBottom #skillBtn {
+#bBottom .skillBtn {
   position: relative;
   display: flex;
   flex-direction: column;
@@ -1992,11 +1992,11 @@ body.battleMode #toast {
   box-shadow: 0 0 12px rgba(200, 120, 255, 0.6);
 }
 
-#bBottom #skillBtn:hover:not(:disabled) {
+#bBottom .skillBtn:hover:not(:disabled) {
   filter: brightness(1.2);
 }
 
-#bBottom #skillBtn:disabled {
+#bBottom .skillBtn:disabled {
   border-color: rgba(255, 255, 255, 0.2);
   background: rgba(40, 30, 50, 0.85);
   color: rgba(255, 255, 255, 0.5);
@@ -2004,31 +2004,31 @@ body.battleMode #toast {
   cursor: default;
 }
 
-#bBottom #skillBtn .top {
+#bBottom .skillBtn .top {
   display: flex;
   justify-content: space-between;
   width: 100%;
 }
 
-#bBottom #skillBtn .name {
+#bBottom .skillBtn .name {
   font-size: 15px;
   font-weight: bold;
 }
 
-#bBottom #skillBtn .desc {
+#bBottom .skillBtn .desc {
   font-size: 11px;
   opacity: 0.85;
   line-height: 1.3;
 }
 
-#bBottom #skillBtn .cost {
+#bBottom .skillBtn .cost {
   font-size: 13px;
   font-weight: bold;
   color: #e8c0ff;
 }
 
 
-#bBottom #skillBtn .key {
+#bBottom .skillBtn .key {
   position: absolute;
   right: 8px;
   bottom: 3px;
@@ -2036,7 +2036,7 @@ body.battleMode #toast {
   opacity: 0.6;
 }
 
-#bBottom #skillBtn.used::after {
+#bBottom .skillBtn.used::after {
   content: "✓";
   position: absolute;
   right: 8px;
@@ -2045,7 +2045,7 @@ body.battleMode #toast {
   color: #ffb0b0;
 }
 
-#bBottom #skillBtn.used .key {
+#bBottom .skillBtn.used .key {
   display: none;
 }
 
@@ -2612,7 +2612,7 @@ body.battleMode #dialog.battleResult .label.win {
     flex-basis: 100%;
     gap: 2px 10px;
   }
-  #bBottom #skillBtn {
+  #bBottom .skillBtn {
     flex: 1;
     width: auto;
   }
@@ -3800,7 +3800,7 @@ body.battleMode #touchPad .turn {
     align-items: center;
     min-height: 0;
   }
-  #bBottom #skillBtn {
+  #bBottom .skillBtn {
     grid-column: 1;
     grid-row: 1 / span 2;
   }
@@ -4348,7 +4348,7 @@ body.battleMode #touchPad .turn {
 }
 
 /* 下の段のスキルのボタン：人が 2 人以上のときは、だれのスキルかを札で示す */
-#bBottom #skillBtn .who {
+#bBottom .skillBtn .who {
   margin-right: 6px;
   padding: 0 5px;
   border-radius: 5px;
@@ -4357,7 +4357,7 @@ body.battleMode #touchPad .turn {
   font-weight: 900;
 }
 
-#bBottom.team1 #skillBtn .who {
+#bBottom.team1 .skillBtn .who {
   background: #7fdcff;
   color: #002040;
 }
@@ -4563,4 +4563,163 @@ body.paused #handoff {
   #ceremony .champWho {
     font-size: 26px;
   }
+}
+
+/* ---------------------------------------------------------------
+   バトルモードの同時モード（両チームが同時にコインを投入する。body.liveMode）
+   番がないので、順番の線・時計・ターン終了・早送りは出さない
+   --------------------------------------------------------------- */
+body.liveMode #bOrder,
+body.liveMode #bTop .clockBox,
+body.liveMode #bBottom #endTurn,
+body.liveMode #bControls .fastBtn {
+  display: none;
+}
+
+/* 残り時間（最後の 10 秒は赤く点滅する） */
+body.liveMode #bTop .turnNo.hurry b {
+  color: #ff5060;
+  animation: hurry 0.5s steps(2) infinite;
+}
+
+/* 投入枠の回復の進み具合（キャラの枠の、枚数の下） */
+.bPanel .regenbar {
+  height: 4px;
+  margin: 1px 0 2px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.15);
+  overflow: hidden;
+  display: flex;
+}
+
+.bPanel.p1 .regenbar {
+  justify-content: flex-end;
+}
+
+.bPanel .regenbar .fill {
+  background: linear-gradient(90deg, #f0b030, #ffe08a);
+}
+
+.bPanel.p1 .regenbar .fill {
+  background: linear-gradient(90deg, #a0e8ff, #3a9ae8);
+}
+
+/* 人が 2 人のときの下の段：左に 1P、右に 2P のスキルのボタン */
+#bBottom .turnBar.liveTwo {
+  justify-content: space-between;
+}
+
+#bBottom .turnBar.liveTwo .info {
+  flex: 1;
+}
+
+#bBottom .skillBtn.t1 .who {
+  background: #7fdcff;
+  color: #002040;
+}
+
+/* 人が 2 人のときの操作ボタン（タッチ操作の端末）：1P は左、2P は右に置く */
+body.battleMode #touchPad.livePad.p0 {
+  left: 12px;
+  right: auto;
+}
+
+@media (max-width: 600px) {
+  body.battleMode #touchPad.livePad {
+    width: auto;
+  }
+  body.battleMode #touchPad.livePad.p0 {
+    left: 4px;
+    right: calc(50% + 2px);
+  }
+  body.battleMode #touchPad.livePad.p1 {
+    left: calc(50% + 2px);
+    right: 4px;
+  }
+  body.battleMode #touchPad.livePad .drop {
+    flex: 0 0 64px;
+    font-size: 14px;
+    letter-spacing: 0;
+  }
+  /* 2 人のスキルのボタンは、横に 2 つ並べ（スマホの下の段は格子に並べているので、ここだけ横並びに戻す）、説明を省いて小さくする */
+  #bBottom .turnBar.liveTwo {
+    display: flex;
+    gap: 6px;
+  }
+  #bBottom .turnBar.liveTwo .skillBtn {
+    width: calc(50% - 3px);
+    grid-row: auto;
+  }
+  #bBottom .turnBar.liveTwo .skillBtn .desc {
+    display: none;
+  }
+  #bBottom .turnBar.liveTwo .info {
+    display: none;
+  }
+}
+
+/* メニュー：バトルモードの遊び方（交互／同時）の切り替え */
+#title .ruleSwitch {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  margin: 0 0 10px;
+}
+
+#title .mode.battle .ruleSwitch button {
+  min-width: 0;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 17px;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  background: rgba(20, 30, 60, 0.8);
+  box-shadow: none;
+  font-size: 14px;
+  letter-spacing: 0;
+}
+
+#title .mode.battle .ruleSwitch button.on {
+  border-color: #ffd75a;
+  background: linear-gradient(#e08a20, #9c4a10);
+}
+
+#title .ruleNote {
+  margin: -4px 0 8px;
+  font-size: 12px;
+  text-align: center;
+  color: #c8d4f0;
+}
+
+/* 同時モードで選べない組み合わせ（ダブルス・3 人以上）は暗くする */
+#title .mode.battle button.lineup:disabled {
+  opacity: 0.3;
+  cursor: default;
+  filter: grayscale(0.8);
+}
+
+/* 2 人で出る大会の、人と CPU の試合：人の側の操作ボタンだけを、1 人用と同じ位置に出す */
+body.battleMode #touchPad.livePad.solo {
+  left: auto;
+  right: 12px;
+}
+
+@media (max-width: 600px) {
+  body.battleMode #touchPad.livePad.solo {
+    left: 4px;
+    right: 4px;
+  }
+  body.battleMode #touchPad.livePad.solo .drop {
+    flex: 0 0 96px;
+    font-size: 16px;
+  }
+}
+
+/* 同時モード：スキルを使ったあとの待ち時間（使えない間は SP のバーを灰色にし、「スキル× 残り秒数」の札を出す） */
+.bPanel .spbar.cooldown .fill {
+  background: linear-gradient(90deg, #707080, #a0a0b0);
+}
+
+.bPanel .effects .chip.skillWait {
+  background: rgba(90, 90, 100, 0.9);
+  color: #ffd0d0;
 }

@@ -2,13 +2,14 @@
 
 import * as THREE from "three";
 import { playFanfare, playReelStop, playTurn, setAudioPaused, setSoundSettings, unlockAudio } from "./sound";
-import { type CharDef, getSprite, makePortrait } from "./battleChars";
+import { type CharDef, getSprite, makePortrait, skillDesc } from "./battleChars";
 import { usesTouchPad } from "./touchPad";
-import { DEBUG, DEMO, DOUBLES, FRONT_Z, HUMANS, MAX_TURNS, SCREEN_H, SCREEN_W, SCREEN_Y, SIM, SP_MAX, TABLE_HALF_W, TURN_TIME, WALL_Z, dropMultiplier } from "./battleConfig";
-import { type TeamNo, alive, atkMul, bs, chosenTarget, controller, isHuman, membersOf, selectedTarget, teamOf, turnHolder, turnNumber, whoLabel } from "./battleState";
+import { DEBUG, DEMO, DOUBLES, FRONT_Z, HUMANS, LIVE, LIVE_DAMAGE_MUL, MAX_TURNS, SCREEN_H, SCREEN_W, SCREEN_Y, SIM, SP_MAX, TABLE_HALF_W, TURN_TIME, WALL_Z, dropMultiplier } from "./battleConfig";
+import { type TeamNo, alive, atkMul, bs, chosenTarget, controller, isHuman, liveTwoNow, membersOf, selectedTarget, teamOf, turnHolder, turnNumber, whoLabel } from "./battleState";
 import { CAM_POS, CAM_TARGET, CHUTE_TOP_Y, LAUNCHER_PIVOT_Z, camera, frameMat, screenBezels, screenMat, screenMesh } from "./battleBoard";
-import { canEndTurn, canResign, canUseSkill, finishInput, guardFor, resign } from "./battleTurn";
+import { canEndTurn, canResign, canUseSkill, finishInput, guardFor, resign, useSkill } from "./battleTurn";
 import { humanSkill, keys } from "./battleInput";
+import { liveLeft } from "./battleLive";
 
 /** 画面下の順番の線（キャラの顔のアイコンが、左から右へ進む） */
 const orderEl = document.createElement("div");
@@ -462,6 +463,7 @@ const volDownBtn = soundPop.querySelector<HTMLButtonElement>(".down")!;
 const volUpBtn = soundPop.querySelector<HTMLButtonElement>(".up")!;
 const volLevelEl = soundPop.querySelector<HTMLSpanElement>(".level")!;
 const fastBtn = document.createElement("button");
+fastBtn.className = "fastBtn";
 controlsEl.appendChild(fastBtn);
 const guideBtn = document.createElement("button");
 controlsEl.appendChild(guideBtn);
@@ -489,7 +491,9 @@ export function buildTop(): void {
       `<div class="info">` +
       `<div class="name"><span class="who${cpu}">${who}</span>${c.name}</div>` +
       `<div class="hpbar"><div class="fill"></div></div>` +
-      `<div class="row"><span class="hand" title="手持ち">🪙 <b></b></span><span class="sp">SP</span></div>` +
+      // 同時モードでは、手持ちの代わりに「いま投入できる枚数／上限」を出し、その下に回復の進み具合のバーを出す
+      `<div class="row"><span class="hand" title="${LIVE ? "投入できる枚数（時間で回復する）" : "手持ち"}">🪙 <b></b></span><span class="sp">SP</span></div>` +
+      (LIVE ? `<div class="regenbar" title="投入枠の回復"><div class="fill"></div></div>` : "") +
       // SP のバー。スキルに必要な SP の位置に目印の線を引く
       `<div class="spbar" title="SP"><div class="fill"></div><i class="mark" style="${team === 0 ? "left" : "right"}:${(c.skill.cost / SP_MAX) * 100}%"></i></div>` +
       `<div class="effects"></div>` +
@@ -523,15 +527,19 @@ function bottomFighter(): number {
 /** 下の段：ターンの情報・スキルのボタン・ターン終了ボタン（人が交代したら、その人のスキルで作り直す） */
 export function buildBottom(): void {
   bottomFor = bottomFighter();
+  if (liveTwoNow()) {
+    buildBottomLiveTwo();
+    return;
+  }
   const s = bs.fighters[bottomFor].char.skill;
   // 人が 2 人以上のときは、だれのスキルかを札で示す
   const who = HUMANS > 1 && isHuman(bottomFor) ? `<span class="who">${whoLabel(bottomFor)}</span>` : "";
   bottomEl.innerHTML =
     `<div class="turnBar">` +
     `<div class="info"><span class="mul" title="ダメージの倍率"></span><span class="guardNow" title="いま終えたときのガード"></span></div>` +
-    `<button id="skillBtn" title="スキル（S キー）">` +
+    `<button id="skillBtn" class="skillBtn" title="スキル（S キー）">` +
     `<span class="top">${who}<span class="name">${s.name}</span><span class="cost">SP ${s.cost}</span></span>` +
-    `<span class="desc">${s.desc}</span>` +
+    `<span class="desc">${skillDesc(s, LIVE)}</span>` +
     `</button>` +
     `<button id="endTurn" title="ターン終了（E キー）">ターン終了<span class="key">E</span></button>` +
     `</div>`;
@@ -547,6 +555,38 @@ export function buildBottom(): void {
   bottomState = "";
 }
 
+/**
+ * 同時モードで人が 2 人のとき：下の段に、1P（左）と 2P（右）のスキルのボタンを並べる。
+ * ターン終了のボタンはない（style.css で隠す）
+ */
+function buildBottomLiveTwo(): void {
+  const btn = (side: number) => {
+    const s = bs.fighters[side].char.skill;
+    const key = side === 0 ? "S" : "↓";
+    return (
+      `<button class="skillBtn t${side}" data-idx="${side}" title="スキル（${key} キー）">` +
+      `<span class="top"><span class="who">${whoLabel(side)}</span><span class="name">${s.name}</span><span class="cost">SP ${s.cost}</span></span>` +
+      `<span class="desc">${skillDesc(s, LIVE)}</span>` +
+      `</button>`
+    );
+  };
+  bottomEl.innerHTML = `<div class="turnBar liveTwo">${btn(0)}<div class="info"></div>${btn(1)}</div>`;
+  bottomEl.querySelectorAll<HTMLButtonElement>(".skillBtn").forEach((b) => {
+    b.addEventListener("click", () => {
+      unlockAudio();
+      useSkill(Number(b.dataset.idx));
+    });
+  });
+  bottomEl.classList.remove("team1");
+  bottomState = "";
+}
+
+/** 同時モードの、スキルのボタンの「SP ○」の所に出す文字（使ったあとの待ち時間は残りの秒数） */
+function liveCostText(side: number): string {
+  const f = bs.fighters[side];
+  return f.skillCd > 0 ? `あと ${Math.ceil(f.skillCd)} 秒` : `SP ${f.char.skill.cost}`;
+}
+
 /** 効いている効果の一覧（キャラの枠に小さく出す） */
 function effectChips(side: number): string {
   const chips: string[] = [];
@@ -555,6 +595,13 @@ function effectChips(side: number): string {
   }
   const m = atkMul(side);
   if (m !== 1) chips.push(`<span class="chip up" title="攻撃">⚔×${m}</span>`);
+  if (LIVE) {
+    const f = bs.fighters[side];
+    if (f.hasteLeft > 0) chips.push(`<span class="chip up" title="投入枠の回復が速い">⚡↑</span>`);
+    if (f.slowLeft > 0) chips.push(`<span class="chip down" title="投入枠の回復が遅い">⚡↓</span>`);
+    // スキルを使ったあとの待ち時間：使えないことと、あと何秒かを出す
+    if (f.skillCd > 0) chips.push(`<span class="chip skillWait" title="スキルを使ったあと、しばらくは使えない">スキル× ${Math.ceil(f.skillCd)}</span>`);
+  }
   const lost = bs.fighters[side].sideLost;
   if (lost > 0) chips.push(`<span class="chip down" title="サイドに落ちて相手のものになった枚数">サイド落ち ${lost}</span>`);
   const g = bs.fighters[side].guard;
@@ -565,6 +612,10 @@ function effectChips(side: number): string {
 let topState = "";
 let bottomState = "";
 export function updateUi(): void {
+  if (LIVE) {
+    updateUiLive();
+    return;
+  }
   drawClock();
   // 上の段
   // 投入機に入れて、まだ出ていない分は、いま番の選手の手持ちから引いて見せる
@@ -831,4 +882,82 @@ if (DEBUG) {
   badge.className = "battle debug";
   badge.innerHTML = "デバッグ<small>1：HP 20　2：SP 最大</small>";
   controlsEl.appendChild(badge);
+}
+
+// ---------------------------------------------------------------
+// 同時モードの上下の段（番がないので、残り時間・投入枠・ガード・スキルの待ち時間を出す）
+// ---------------------------------------------------------------
+/** 秒数を「2:05」の形にする */
+function mmss(sec: number): string {
+  const t = Math.ceil(sec);
+  return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
+}
+
+function updateUiLive(): void {
+  const parts: string[] = [];
+  for (const f of bs.fighters) {
+    parts.push(`${f.hp}|${f.hand}|${Math.floor(f.sp)}|${effectChips(f.idx)}|${alive(f.idx)}|${Math.ceil(f.skillCd)}`);
+  }
+  const left = liveLeft();
+  const state = `${parts.join("/")}|${Math.ceil(left)}|${bs.phase}`;
+  if (state !== topState) {
+    topState = state;
+    for (const f of bs.fighters) {
+      const side = f.idx;
+      const p = topEl.querySelector(`.bPanel.f${side}`)!;
+      const ratio = f.hp / f.char.maxHp;
+      const fill = p.querySelector<HTMLElement>(".hpbar .fill")!;
+      fill.style.width = `${ratio * 100}%`;
+      fill.className = `fill ${ratio > 0.5 ? "high" : ratio > 0.25 ? "mid" : "low"}`;
+      p.querySelector<HTMLElement>(".hpbar")!.title = `HP ${f.hp} / ${f.char.maxHp}`;
+      p.querySelector(".hand b")!.textContent = `${f.hand}/${f.char.maxDrops}`;
+      // 投入枠が 0 枚のときは、灰色にして知らせる
+      p.querySelector(".hand")!.classList.toggle("few", f.hand <= 0);
+      p.querySelector(".sp")!.classList.toggle("ready", f.sp >= f.char.skill.cost && f.skillCd <= 0);
+      p.querySelector<HTMLElement>(".spbar .fill")!.style.width = `${(f.sp / SP_MAX) * 100}%`;
+      // スキルを使えない待ち時間の間は、SP のバーを灰色にする
+      p.querySelector(".spbar")!.classList.toggle("cooldown", f.skillCd > 0);
+      p.querySelector(".effects")!.innerHTML = effectChips(side);
+      p.classList.toggle("down", !alive(side));
+    }
+    // 時計の代わりに、残り時間を出す（最後の 10 秒は赤く点滅させる）
+    const t = topEl.querySelector<HTMLElement>(".turnNo")!;
+    t.innerHTML = `残り <b>${mmss(left)}</b>`;
+    t.classList.toggle("hurry", bs.phase === "live" && left <= 10);
+    const dl = topEl.querySelector<HTMLElement>(".dropsLeft")!;
+    const html = bs.phase === "live" && left <= 0 ? `<div class="wait">時間切れ！</div>` : "";
+    dl.innerHTML = html;
+    dl.className = html ? "dropsLeft show" : "dropsLeft";
+  }
+  // 回復の進み具合のバー（毎フレーム動くので、状態の文字列には入れない）
+  for (const f of bs.fighters) {
+    const bar = topEl.querySelector<HTMLElement>(`.bPanel.f${f.idx} .regenbar .fill`);
+    if (!bar) continue;
+    const w = `${(f.hand >= f.char.maxDrops ? 1 : f.regen) * 100}%`;
+    if (bar.style.width !== w) bar.style.width = w;
+  }
+  bs.screen.targetMark = -1;
+
+  // 下の段：スキルのボタン（人が 2 人なら 2 つ）と、ダメージの倍率・いまのガード
+  if (bottomFighter() !== bottomFor || liveTwoNow() !== !!bottomEl.querySelector(".liveTwo")) buildBottom();
+  const btns = [...bottomEl.querySelectorAll<HTMLButtonElement>(".skillBtn")];
+  const sides = btns.map((b, k) => (b.dataset.idx ? Number(b.dataset.idx) : k === 0 ? bottomFor : -1));
+  const me = bs.fighters[bottomFor];
+  const info = liveTwoNow() ? "" : `×${LIVE_DAMAGE_MUL.toFixed(2)}|🛡${Math.round(me.guard * 100)}%`;
+  const bState = `${info}|${sides.map((i) => `${canUseSkill(i)}${liveCostText(i)}`).join("/")}|${bs.phase}`;
+  if (bState !== bottomState) {
+    bottomState = bState;
+    const mulEl = bottomEl.querySelector(".mul");
+    const guardEl = bottomEl.querySelector(".guardNow");
+    if (mulEl) mulEl.textContent = info ? `×${LIVE_DAMAGE_MUL.toFixed(2)}` : "";
+    if (guardEl) guardEl.textContent = info ? `🛡${Math.round(me.guard * 100)}%` : "";
+    btns.forEach((b, k) => {
+      const i = sides[k];
+      b.disabled = !canUseSkill(i) || DEMO || !isHuman(i);
+      b.classList.toggle("used", bs.fighters[i].skillCd > 0);
+      const cost = b.querySelector(".cost");
+      if (cost) cost.textContent = liveCostText(i);
+    });
+    bottomEl.classList.toggle("mine", bs.phase === "live" && isHuman(bottomFor));
+  }
 }

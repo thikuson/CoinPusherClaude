@@ -193,6 +193,12 @@ export class BattleScreen {
   private readonly lastMotion: (Motion | null)[]; // 直前に出した攻撃の動き
   private cutIn: CutIn | null = null;
   private combo: { side: 0 | 1; n: number; time: number } | null = null; // 真ん中に出すコンボの数
+  /**
+   * コンボの数を、チームごとに、そのチームのキャラの頭の上に小さく出すか（同時モード。両チームのコンボが同時に続くため）。
+   * false なら、これまでどおり真ん中に 1 つだけ大きく出す
+   */
+  comboSplit = false;
+  private readonly splitCombos: ({ side: 0 | 1; n: number; time: number } | null)[] = [null, null];
   private readonly hurt: number[]; // ダメージを受けて揺れている残り時間
   private readonly dodge: number[]; // 回避して跳ねている残り時間
   private readonly glow: number[]; // 回復などで光っている残り時間
@@ -328,6 +334,10 @@ export class BattleScreen {
    * 2 未満（コンボが途切れて数え直した）ときは、前の数をすぐに消す
    */
   showCombo(side: 0 | 1, n: number): void {
+    if (this.comboSplit) {
+      this.splitCombos[side] = n >= 2 ? { side, n, time: 0 } : null;
+      return;
+    }
     this.combo = n >= 2 ? { side, n, time: 0 } : null;
   }
 
@@ -566,6 +576,12 @@ export class BattleScreen {
       this.combo.time += dt;
       if (this.combo.time > COMBO_SHOW_TIME) this.combo = null;
     }
+    for (let k = 0; k < 2; k++) {
+      const c = this.splitCombos[k];
+      if (!c) continue;
+      c.time += dt;
+      if (c.time > COMBO_SHOW_TIME) this.splitCombos[k] = null;
+    }
     if (this.cutIn) {
       this.cutIn.time += dt;
       if (this.cutIn.time > 1.8) this.cutIn = null;
@@ -743,6 +759,9 @@ export class BattleScreen {
     g.strokeStyle = "#3a1000";
     g.lineWidth = 6;
     if (this.koTextAlpha() <= 0) {
+      if (this.comboSplit) {
+        for (const c of this.splitCombos) if (c) this.drawCombo(c, true);
+      }
       if (this.combo) this.drawCombo(this.combo);
       else if (this.showVs) {
         g.strokeText("VS", W / 2, 250);
@@ -860,7 +879,7 @@ export class BattleScreen {
   }
 
   /** 真ん中（VS の位置）にコンボの数を大きく出す。コインが落ちて数が増えるたびに弾む */
-  private drawCombo(c: { side: 0 | 1; n: number; time: number }): void {
+  private drawCombo(c: { side: 0 | 1; n: number; time: number }, split = false): void {
     const g = this.g;
     const k = c.time;
     const pop = k < 0.12 ? 1.35 - (k / 0.12) * 0.35 : 1;
@@ -868,8 +887,10 @@ export class BattleScreen {
     const big = c.n >= 10;
     g.save();
     g.globalAlpha = Math.max(0, alpha);
-    g.translate(W / 2, 236);
-    g.scale(pop, pop);
+    // チームごとに出すときは、そのチームのキャラの頭の上に、真ん中に出すときの 6 割ほどの大きさで出す
+    if (split) g.translate(this.spots[c.side].x, 132);
+    else g.translate(W / 2, 236);
+    g.scale(pop * (split ? 0.6 : 1), pop * (split ? 0.6 : 1));
     g.textAlign = "center";
     g.textBaseline = "middle";
     g.lineJoin = "round";

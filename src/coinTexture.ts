@@ -10,9 +10,16 @@ import * as THREE from "three";
 const SIZE = 256; // 表・裏の画像の大きさ（ピクセル）
 const C = SIZE / 2; // 画像の中心
 
-// 金色の濃淡（くぼんだ所・盛り上がった所）
-const DARK = [120, 74, 12];
-const LIGHT = [255, 222, 120];
+/** コインの色合い（くぼんだ所・盛り上がった所の色と、縁の色） */
+export interface CoinPalette {
+  dark: number[];
+  light: number[];
+  edge: number;
+}
+// ふだんの金色
+const GOLD: CoinPalette = { dark: [120, 74, 12], light: [255, 222, 120], edge: 0xe8b84a };
+/** 青みがかった銀色（バトルの同時モードで、右のチームのコインに使う） */
+export const SILVER_BLUE: CoinPalette = { dark: [24, 70, 120], light: [200, 240, 255], edge: 0x7cc8f0 };
 
 function createCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
   const canvas = document.createElement("canvas");
@@ -110,7 +117,7 @@ function drawTails(g: CanvasRenderingContext2D): void {
 }
 
 /** 高さの画像から、色の画像と凹凸の画像を作る */
-function makeFaceTextures(draw: (g: CanvasRenderingContext2D) => void): [THREE.Texture, THREE.Texture] {
+function makeFaceTextures(draw: (g: CanvasRenderingContext2D) => void, pal: CoinPalette): [THREE.Texture, THREE.Texture] {
   const [height, hg] = createCanvas(SIZE, SIZE);
   draw(hg);
 
@@ -125,7 +132,7 @@ function makeFaceTextures(draw: (g: CanvasRenderingContext2D) => void): [THREE.T
   const out = cg.createImageData(SIZE, SIZE);
   for (let i = 0; i < src.length; i += 4) {
     const h = src[i] / 255;
-    for (let k = 0; k < 3; k++) out.data[i + k] = DARK[k] + (LIGHT[k] - DARK[k]) * h;
+    for (let k = 0; k < 3; k++) out.data[i + k] = pal.dark[k] + (pal.light[k] - pal.dark[k]) * h;
     out.data[i + 3] = 255;
   }
   cg.putImageData(out, 0, 0);
@@ -154,13 +161,13 @@ function makeEdgeTexture(): THREE.Texture {
  * コイン用の材質を作る。CylinderGeometry の面の順番（側面・上面・下面）に合わせて
  * [縁, 表, 裏] の配列で返す
  */
-export function createCoinMaterials(): THREE.Material[] {
+export function createCoinMaterials(pal: CoinPalette = GOLD): THREE.Material[] {
   const common = { metalness: 1.0, roughness: 0.3 };
-  const [headsColor, headsBump] = makeFaceTextures(drawHeads);
-  const [tailsColor, tailsBump] = makeFaceTextures(drawTails);
+  const [headsColor, headsBump] = makeFaceTextures(drawHeads, pal);
+  const [tailsColor, tailsBump] = makeFaceTextures(drawTails, pal);
   const edge = new THREE.MeshStandardMaterial({
     ...common,
-    color: 0xe8b84a,
+    color: pal.edge,
     bumpMap: makeEdgeTexture(),
     bumpScale: 2,
   });

@@ -4,18 +4,28 @@ import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-simd-compat";
 import { playDodge, playFanfare, playHeal, playHit, playJackpot, playKo, playMiss, playReach, playReelStop, playSkill, playTurn, playWin } from "./sound";
 import { GainTrails, type ScreenPoint } from "./gainTrails";
-import { BIG_HIT_EVERY, BIG_HIT_FROM, COMBO_BONUS_COINS, COMBO_BONUS_EVERY, COMBO_WINDOW, DEMO, DOUBLES, GOLD_TURNS, GOLD_TURN_COINS, GUARD_BASE_DROPS, GUARD_PER_SLOT, HUMANS, MAX_TURNS, PAYOUT_HALF_W, PUSHER_FRONT_MAX, PUSHER_FRONT_MIN, PUSHER_PERIOD, QUIET_TIME, QUIET_TIME_EMPTY, RETURN_RATE, RUSH_COINS, RUSH_COMBO, RUSH_TIME, SCREEN_H, SCREEN_W, SCREEN_Y, SETTLE_MAX, SETTLE_MAX_EMPTY, SETTLE_SPEED, SIDE_GAP_W, SIM, SPILL_DAMAGE, SPILL_MAX_PER_TURN, SP_PER_COIN, TABLE_HALF_W, TURN_TIME, WALL_Z } from "./battleConfig";
+import { BIG_HIT_EVERY, BIG_HIT_FROM, COMBO_BONUS_COINS, COMBO_BONUS_EVERY, COMBO_WINDOW, DEMO, DOUBLES, LIVE, LIVE_AWAY_RATE, LIVE_TIME, LIVE_SKILL_COOLDOWN, LIVE_SPEED_TIME, GOLD_TURNS, GOLD_TURN_COINS, GUARD_BASE_DROPS, GUARD_PER_SLOT, HUMANS, MAX_TURNS, PAYOUT_HALF_W, PUSHER_FRONT_MAX, PUSHER_FRONT_MIN, PUSHER_PERIOD, QUIET_TIME, QUIET_TIME_EMPTY, RETURN_RATE, RUSH_COINS, RUSH_COMBO, RUSH_TIME, SCREEN_H, SCREEN_W, SCREEN_Y, SETTLE_MAX, SETTLE_MAX_EMPTY, SETTLE_SPEED, SIDE_GAP_W, SIM, SPILL_DAMAGE, SPILL_MAX_PER_TURN, SP_PER_COIN, TABLE_HALF_W, TURN_TIME, WALL_Z } from "./battleConfig";
 import { PINCH_ATK, type TeamNo, addSp, alive, aliveOf, bs, controller, forgetTarget, heal, humansOf, inPinch, isHuman, membersOf, mods, otherTeam, pickTarget, rollDamage, spillQueue, stats, teamOf, turnNumber, wonCoins } from "./battleState";
-import { type BonusKind, MAX_PENDING, camera, coins, skillMedalQueue, slipColliders, slipFrictions, tableMat } from "./battleBoard";
+import { type BonusKind, MAX_PENDING, SLIP_COIN_FRICTION, camera, coins, setCoinSlippery, skillMedalQueue, skillMedalTeams, slipCoin, slipColliders, slipFrictions, tableMat } from "./battleBoard";
 import { BAND_SRC_BOTTOM, type EndReason, KO_AFTERGLOW, KO_CAM_TIME, KO_CAM_TIME_SUB, TURN_RESULT_TIME, bandRect, hideBanner, hideTurnResult, popPanel, showBanner, showBigHit, showBonusToast, showEndNotice, showHandoff, showToast, showTurnResult } from "./battleHud";
 import { cpuBegin } from "./battleCpu";
+import { liveDrop, startLive, updateLive } from "./battleLive";
 import { endGame } from "./battleMatch";
 
 /** ダメージを与える（HP が 0 になったら、KO の演出をしてから勝負がつく） */
 export function applyDamage(side: number, n: number): void {
   if (bs.phase === "over" || !alive(side)) return;
   const f = bs.fighters[side];
-  if (bs.owner >= 0 && f.team !== teamOf(bs.owner)) {
+  if (LIVE) {
+    // 同時モード：攻撃したのは相手のチーム（シングルスなので 1 人）。与えたダメージの合計が区切りを越えるごとに、コインが飛び散る
+    const att = membersOf(otherTeam(f.team))[0];
+    const A = bs.fighters[att];
+    const before = Math.floor(A.dmgDealt / SPILL_DAMAGE);
+    A.dmgDealt += Math.min(n, f.hp);
+    stats.dmg[att] += Math.min(n, f.hp);
+    const spill = Math.floor(A.dmgDealt / SPILL_DAMAGE) - before;
+    if (spill > 0) spillFrom(side, spill);
+  } else if (bs.owner >= 0 && f.team !== teamOf(bs.owner)) {
     const before = Math.floor(bs.turnDamage / SPILL_DAMAGE);
     bs.turnDamage += Math.min(n, f.hp);
     stats.dmg[bs.owner] += Math.min(n, f.hp);
@@ -69,7 +79,8 @@ function knockOutByEmpty(i: number): boolean {
 // ---------------------------------------------------------------
 export const gainTrails = new GainTrails();
 const MAX_TRAILS = 40;
-export const fallQueue: { x: number; y: number; z: number }[] = []; // 物理の計算中に受け皿へ落ちたコイン（描画のときに光を出す）
+// mul：ダメージの倍率（同時モードで、自分の色のコインが受け皿の相手側の半分に落ちたときは LIVE_AWAY_RATE。ほかは 1）
+export const fallQueue: { x: number; y: number; z: number; att: number; mul: number }[] = []; // 物理の計算中に受け皿へ落ちたコイン（描画のときに光を出す）
 
 /** 3D の位置を、画面上の位置（CSS ピクセル）に変換する */
 function toScreen(x: number, y: number, z: number): ScreenPoint {
@@ -88,7 +99,11 @@ function charScreenPos(side: number): ScreenPoint {
 }
 
 /** 受け皿にコインが落ちた（物理の 1 ステップの中で呼ぶ）。手持ちと SP が増え、攻撃の光を出す */
-export function onCoinWon(p: { x: number; y: number; z: number }): void {
+export function onCoinWon(p: { x: number; y: number; z: number }, team: number = -1): void {
+  if (LIVE) {
+    onCoinWonLive(p, team);
+    return;
+  }
   if (bs.owner === -1 || bs.phase === "over" || bs.phase === "intro") return;
   // 落ちたコインは攻撃に使われ、手持ちには一部（RETURN_RATE の割合）だけ戻る
   const f = bs.fighters[bs.owner];
@@ -104,7 +119,28 @@ export function onCoinWon(p: { x: number; y: number; z: number }): void {
   if (bs.turnWon >= BIG_HIT_FROM && (bs.turnWon - BIG_HIT_FROM) % BIG_HIT_EVERY === 0) showBigHit(bs.turnWon);
   bs.quietTime = 0; // まだ落ちてくるので、待ち続ける
   playWin();
-  fallQueue.push(p);
+  fallQueue.push({ x: p.x, y: p.y, z: p.z, att: bs.owner, mul: 1 });
+}
+
+/**
+ * 同時モードの持ち主の選手（シングルスなので、チームの番号と選手の番号が同じ）。
+ * 持ち主のないコイン・メダルは、受け皿の左右どちらの半分に落ちたかで決める
+ */
+function liveOwner(team: number, x: number): number {
+  return team >= 0 ? team : x < 0 ? 0 : 1;
+}
+
+/** 同時モードで、受け皿にコインが落ちた：コインの色のチームが攻撃し、SP がたまる（手持ちには戻らない） */
+function onCoinWonLive(p: { x: number; y: number; z: number }, team: number): void {
+  if (bs.phase !== "live") return;
+  const att = liveOwner(team, p.x);
+  if (!alive(att)) return;
+  stats.won[att]++;
+  addSp(att, SP_PER_COIN * bs.fighters[att].char.spRate);
+  playWin();
+  // 受け皿の相手側の半分に落ちたコインは、ダメージが半分になる（自分の側で押し出すほど得になるように）
+  const away = (p.x < 0 ? 0 : 1) !== teamOf(att);
+  fallQueue.push({ x: p.x, y: p.y, z: p.z, att, mul: away ? LIVE_AWAY_RATE : 1 });
 }
 
 /**
@@ -112,10 +148,18 @@ export function onCoinWon(p: { x: number; y: number; z: number }): void {
  * さらに、落とした枚数だけ、相手の次のターンの始めにスクリーンから相手の台へ降ってくる（相手の得になる）
  */
 let sideNoticeAt = -1;
-export function onSideLost(p: { x: number; z: number }): void {
-  if (bs.owner === -1 || bs.phase === "over" || bs.phase === "intro") return;
-  stats.side[bs.owner]++;
-  bs.fighters[bs.owner].sideLost++;
+export function onSideLost(p: { x: number; z: number }, team: number = -1): void {
+  if (LIVE) {
+    // 同時モード：落としたチームの損になり、相手の側へ、相手の色のコインがすぐに 1 枚降る
+    if (bs.phase !== "live") return;
+    const who = liveOwner(team, p.x);
+    stats.side[who]++;
+    bs.payoutTeam[otherTeam(teamOf(who))]++;
+  } else {
+    if (bs.owner === -1 || bs.phase === "over" || bs.phase === "intro") return;
+    stats.side[bs.owner]++;
+    bs.fighters[bs.owner].sideLost++;
+  }
   // 続けて落ちたときに文字が重ならないよう、少し間をあける
   if (performance.now() - sideNoticeAt < 400) return;
   sideNoticeAt = performance.now();
@@ -139,12 +183,24 @@ function showSideNotice(at: ScreenPoint): void {
 /** 殴られたキャラから、コインを n 枚はじき飛ばす（スクリーンのそのキャラの下から台へ降る） */
 export function spillFrom(side: number, n: number): void {
   if (bs.phase === "over") return;
-  n = Math.min(n, SPILL_MAX_PER_TURN - bs.spillCount);
-  if (n <= 0) return;
-  bs.spillCount += n;
+  // 同時モードには「1 ターン」がないので、1 ターンの上限は設けない
+  if (!LIVE) {
+    n = Math.min(n, SPILL_MAX_PER_TURN - bs.spillCount);
+    if (n <= 0) return;
+    bs.spillCount += n;
+  }
   const { u } = bs.screen.charUV(side);
-  const x = THREE.MathUtils.clamp((u - 0.5) * SCREEN_W, -PAYOUT_HALF_W, PAYOUT_HALF_W);
+  let x = THREE.MathUtils.clamp((u - 0.5) * SCREEN_W, -PAYOUT_HALF_W, PAYOUT_HALF_W);
+  // 同時モードでは、攻撃した側の台（半分）に降らせ、攻撃した側の色のコインになる（降らせる位置で色が決まる）
+  if (LIVE) x = (teamOf(side) === 0 ? 1 : -1) * (0.6 + Math.random() * (PAYOUT_HALF_W - 0.9));
   for (let i = 0; i < n; i++) spillQueue.push(x);
+  // 同時モード：殴られた側の投入枠は減らさない（枠は 4〜8 枚しかなく、減らすとすぐ玉切れになるため）。
+  // 殴った側へのごほうびとして、殴った側の台にコインが降るだけにする
+  if (LIVE) {
+    const att = membersOf(otherTeam(teamOf(side)))[0];
+    bs.screen.popText(att, `🪙+${n}`, "#ffe060");
+    return;
+  }
   // 殴られた側の手持ちから、コインがこぼれ落ちる（手持ちが減り、こぼれたコインは相手の台へ落ちる）
   const f = bs.fighters[side];
   f.hand = Math.max(0, f.hand - n);
@@ -160,27 +216,39 @@ function spawnTrail(from: ScreenPoint, to: () => ScreenPoint, color: string, dur
 /** 落ちたコインから光を飛ばし、スクリーンのキャラに届いたら攻撃させる（毎フレーム） */
 export function launchFallTrails(): void {
   for (const p of fallQueue) {
-    if (bs.owner === -1) break;
-    const att = bs.owner;
+    if (!LIVE && bs.owner === -1) break;
+    const att = p.att;
     // 前のコインから COMBO_WINDOW 秒以内ならコンボが続き、途切れていれば 1 から数え直す
-    bs.combo = bs.comboTimer > 0 ? bs.combo + 1 : 1;
-    bs.comboTimer = COMBO_WINDOW;
-    const c = bs.combo;
+    // （同時モードでは、チームごとに数える）
+    let c: number;
+    if (LIVE) {
+      const f = bs.fighters[att];
+      f.combo = f.comboTimer > 0 ? f.combo + 1 : 1;
+      f.comboTimer = COMBO_WINDOW;
+      c = f.combo;
+    } else {
+      bs.combo = bs.comboTimer > 0 ? bs.combo + 1 : 1;
+      bs.comboTimer = COMBO_WINDOW;
+      c = bs.combo;
+    }
     stats.maxCombo[att] = Math.max(stats.maxCombo[att], c);
     bs.turnMaxCombo = Math.max(bs.turnMaxCombo, c);
     // コンボの数は、攻撃の演出（順番待ちで遅れる）を待たずに、落ちた瞬間に出す
     bs.screen.showCombo(teamOf(att), c);
-    if (c === RUSH_COMBO && !bs.rushDone) {
+    // コインラッシュは、交互モードでは 1 ターンに 1 回。同時モードでは、10 コンボに届くたびに起きる
+    if (c === RUSH_COMBO && (LIVE || !bs.rushDone)) {
       bs.rushDone = true;
       // 10 コンボごと：コインラッシュ。スクリーンからコインがどっと降り、しばらくプッシャーが速くなる
-      bs.payoutLeft += RUSH_COINS;
+      if (LIVE) bs.payoutTeam[teamOf(att)] += RUSH_COINS;
+      else bs.payoutLeft += RUSH_COINS;
       bs.rushLeft = Math.max(bs.rushLeft, RUSH_TIME);
       bs.screen.showCutIn(att, "コインラッシュ！", `${c} COMBO　🪙×${RUSH_COINS}`);
       bs.screen.flash(att);
       playJackpot();
     } else if (c % COMBO_BONUS_EVERY === 0 && c < RUSH_COMBO) {
       // コンボの節目：スクリーンからコインのごほうびが降ってくる（このターンの投入分として待つ）
-      bs.payoutLeft += COMBO_BONUS_COINS;
+      if (LIVE) bs.payoutTeam[teamOf(att)] += COMBO_BONUS_COINS;
+      else bs.payoutLeft += COMBO_BONUS_COINS;
       bs.screen.popText(att, `🪙×${COMBO_BONUS_COINS}`, "#ffe060");
       bs.screen.flash(att);
       playReach();
@@ -192,7 +260,7 @@ export function launchFallTrails(): void {
       bs.screen.attack(att, c, () => {
         const target = pickTarget(att);
         if (target < 0) return null;
-        const { dmg, miss } = rollDamage(att, target, c);
+        const { dmg, miss } = rollDamage(att, target, c, p.mul);
         return {
           target,
           text: String(dmg),
@@ -217,8 +285,9 @@ export function launchFallTrails(): void {
 
 /** ボーナス物が受け皿に落ちた：そのターンのキャラに特殊効果 */
 export function onBonusWon(kind: BonusKind, p: { x: number; y: number; z: number }): void {
-  if (bs.owner === -1 || bs.phase === "over" || bs.phase === "intro") return;
-  const side = bs.owner;
+  if (LIVE ? bs.phase !== "live" : bs.owner === -1 || bs.phase === "over" || bs.phase === "intro") return;
+  // 同時モードでは、メダルに持ち主はなく、受け皿の左右どちらの半分に落ちたかで、得をするチームが決まる
+  const side = LIVE ? liveOwner(-1, p.x) : bs.owner;
   const f = bs.fighters[side];
   const n = Math.round(kind.amount * f.char.bonusRate);
   bs.quietTime = 0;
@@ -254,18 +323,21 @@ export function onBonusWon(kind: BonusKind, p: { x: number; y: number; z: number
       break;
     }
     case "bag":
+      // 同時モードでは、投入枠が増える（上限を超えてもよい。超えた分を使い切るまで、枠は回復しない）
       f.hand += n;
       bs.screen.popText(side, `🪙+${n}`, "#ffe060");
       popPanel(side, "gain");
       showBonusToast(side, kind.name, `コイン ＋${n}`);
       break;
     case "shower":
-      bs.payoutLeft += n;
+      if (LIVE) bs.payoutTeam[teamOf(side)] += n;
+      else bs.payoutLeft += n;
       bs.screen.popText(side, `台🪙+${n}`, "#80d0ff");
       showBonusToast(side, kind.name, `台にコイン ＋${n}`);
       break;
     case "rush":
-      bs.rushDrop += n;
+      if (LIVE) bs.rushDropTeam[teamOf(side)] += n;
+      else bs.rushDrop += n;
       bs.rushLeft = Math.max(bs.rushLeft, RUSH_TIME);
       bs.screen.showCutIn(side, "ラッシュ！", `🪙×${n}`);
       showBonusToast(side, kind.name, `上の段にコイン ＋${n}`);
@@ -277,7 +349,9 @@ export function onBonusWon(kind: BonusKind, p: { x: number; y: number; z: number
       showBonusToast(side, kind.name, `SP ＋${n}`);
       break;
     case "spdUp":
-      addAtb(side, n / 100);
+      // 同時モードでは、しばらく投入枠の回復が速くなる
+      if (LIVE) f.hasteLeft = LIVE_SPEED_TIME;
+      else addAtb(side, n / 100);
       bs.screen.popText(side, "素早さ↑", "#60f0a0");
       bs.screen.flash(side);
       showBonusToast(side, kind.name, "素早さ↑");
@@ -285,7 +359,9 @@ export function onBonusWon(kind: BonusKind, p: { x: number; y: number; z: number
     case "spdDown": {
       const foe = pickTarget(side);
       if (foe < 0) break;
-      addAtb(foe, -n / 100);
+      // 同時モードでは、しばらく相手の投入枠の回復が遅くなる
+      if (LIVE) bs.fighters[foe].slowLeft = LIVE_SPEED_TIME;
+      else addAtb(foe, -n / 100);
       bs.screen.popText(foe, "素早さ↓", "#90a0ff");
       showBonusToast(side, kind.name, DOUBLES ? `${bs.fighters[foe].char.name}の素早さ↓` : "相手の素早さ↓");
       break;
@@ -304,7 +380,13 @@ export const SKILL_SLIP_TIME = 6; // ペンギンのスキルで、台の上が�
 const SLIP_FRICTION = 0.2;
 
 /** 台の上の滑りやすさを切り替える（床とプッシャーの摩擦を下げ、床を氷のような青に光らせる） */
-export function setSlippery(on: boolean): void {
+export function setSlippery(on: boolean, team = -1): void {
+  // 同時モード：台は両チームで使うので、スキルを使ったチームのコインだけを滑りやすくする
+  if (LIVE) {
+    if (on && team >= 0) setCoinSlippery(team, true, SLIP_COIN_FRICTION);
+    else if (!on && slipCoin.team >= 0) setCoinSlippery(slipCoin.team, false, SLIP_COIN_FRICTION);
+    return;
+  }
   slipColliders.forEach((c, i) => {
     c.setFriction(on ? SLIP_FRICTION : slipFrictions[i]);
     // コインの摩擦と平均せずに、低い方（床の値）を使わせる
@@ -315,6 +397,12 @@ export function setSlippery(on: boolean): void {
 }
 
 export function canUseSkill(side: number): boolean {
+  // 同時モード：試合中はいつでも使える（使ったあと、しばらくは使えない）
+  if (LIVE) {
+    const f = bs.fighters?.[side];
+    if (!f || bs.phase !== "live" || bs.paused || bs.koHold > 0 || !alive(side) || bs.liveTime >= LIVE_TIME) return false;
+    return f.skillCd <= 0 && f.sp >= f.char.skill.cost;
+  }
   if (bs.phase !== "turn" || bs.owner !== side || bs.paused || bs.skillUsed) return false;
   return bs.fighters[side].sp >= bs.fighters[side].char.skill.cost;
 }
@@ -324,7 +412,9 @@ export function useSkill(side: number): void {
   const f = bs.fighters[side];
   const sk = f.char.skill;
   f.sp -= sk.cost;
-  bs.skillUsed = true;
+  if (LIVE) f.skillCd = LIVE_SKILL_COOLDOWN;
+  else bs.skillUsed = true;
+  const team = teamOf(side);
   stats.skill[side]++;
   bs.screen.showCutIn(side, sk.name, "");
   bs.screen.skillPose(side);
@@ -332,37 +422,49 @@ export function useSkill(side: number): void {
   playSkill();
   switch (sk.effect) {
     case "maxDrops10":
-      bs.maxDrops = Math.max(bs.maxDrops, 10);
+      // 同時モード：投入枠が 5 枚増える（10 枚まで。上限を超えた分を使い切るまで、枠は回復しない）。
+      // 以前は「10 枚にする」だったが、撃ち切ってから使うと一気に 10 枚戻り、攻撃力の高さと合わせて強すぎたので変えた
+      if (LIVE) f.hand = Math.max(f.hand, Math.min(10, f.hand + 5));
+      else bs.maxDrops = Math.max(bs.maxDrops, 10);
       break;
     case "speedMedals":
       // メダルの効果は、ふだんのメダルと同じく、受け皿に落ちたときの番のキャラに出る
       skillMedalQueue.push("spdUp", "spdDown");
+      skillMedalTeams.push(team, team);
       break;
     case "rushBombMedals":
       skillMedalQueue.push("rush", "bomb");
+      skillMedalTeams.push(team, team);
       break;
     case "slipperyTable":
+      if (bs.slipLeft > 0) setSlippery(false);
       bs.slipLeft = SKILL_SLIP_TIME;
-      setSlippery(true);
+      setSlippery(true, team);
       bs.screen.popText(side, "つるつる！", "#a0e0ff");
       break;
     case "slowFoe": {
       // 狙っている相手 1 人だけに効く
       const foe = pickTarget(side);
       if (foe < 0) break;
-      addAtb(foe, -SLOW_FOE);
+      if (LIVE) bs.fighters[foe].slowLeft = LIVE_SPEED_TIME;
+      else addAtb(foe, -SLOW_FOE);
       bs.screen.popText(foe, "⚡↓", "#90a0ff");
       break;
     }
     case "hasteSelf":
-      addAtb(side, HASTE_SELF);
+      // 同時モード：投入枠がすぐ満タンになり、しばらく回復も速くなる
+      if (LIVE) {
+        f.hand = Math.max(f.hand, f.char.maxDrops);
+        f.hasteLeft = LIVE_SPEED_TIME;
+      } else addAtb(side, HASTE_SELF);
       bs.screen.popText(side, "⚡↑", "#60f0a0");
       break;
     case "pusherRush":
       bs.rushLeft = Math.max(bs.rushLeft, SKILL_RUSH_TIME);
       break;
     case "upperRain6":
-      bs.rushDrop += 6;
+      if (LIVE) bs.rushDropTeam[team] += 6;
+      else bs.rushDrop += 6;
       bs.screen.popText(side, "🪙+6", "#ffd75a");
       break;
   }
@@ -373,6 +475,10 @@ export function useSkill(side: number): void {
 // ---------------------------------------------------------------
 /** コインを 1 枚投入する（そのキャラのターンで、上限に達していないときだけ） */
 export function requestDrop(side: number): void {
+  if (LIVE) {
+    liveDrop(side);
+    return;
+  }
   if (bs.phase !== "turn" || bs.owner !== side || bs.paused) return;
   const l = bs.launchers[teamOf(side)];
   if (bs.drops >= bs.maxDrops || bs.fighters[side].hand - l.pending <= 0 || l.pending >= MAX_PENDING) return;
@@ -422,7 +528,7 @@ function resignTeam(): TeamNo | -1 {
  * 押し間違えないよう、投了できないときはボタン自体を出さない
  */
 export function canResign(): boolean {
-  if (DEMO) return false; // デモでは投了しない（CPU が最後まで戦う）
+  if (DEMO || LIVE) return false; // デモでは投了しない（CPU が最後まで戦う）。同時モードは手持ちが尽きないので、投了はない
   if (bs.paused || (bs.phase !== "turn" && bs.phase !== "settle")) return false;
   const team = resignTeam();
   if (team === -1) return false;
@@ -633,11 +739,11 @@ function nextHalf(): void {
 }
 
 /** 15 ターンを終えたとき：HP の多い方の勝ち（ダブルスでは 2 人の合計）。同じなら引き分け */
-function judgeByHp(): void {
+export function judgeByHp(): void {
   const hpOf = (team: TeamNo) => membersOf(team).reduce((s, i) => s + (bs.fighters[i].down ? 0 : bs.fighters[i].hp), 0);
   const a = hpOf(0);
   const b = hpOf(1);
-  const reason = `決まり手：判定（${MAX_TURNS} ターン終了。HP ${DOUBLES ? "の合計 " : ""}${a} 対 ${b}）`;
+  const reason = LIVE ? `決まり手：判定（時間切れ。HP ${a} 対 ${b}）` : `決まり手：判定（${MAX_TURNS} ターン終了。HP ${DOUBLES ? "の合計 " : ""}${a} 対 ${b}）`;
   if (a === b) endGame(2, reason);
   else endGame(a > b ? 0 : 1, reason);
 }
@@ -668,7 +774,8 @@ export function updatePhase(dt: number): void {
     case "intro":
       if (bs.phaseTime > 2.2) {
         bs.screen.showVs = false; // 戦闘が始まったら、スクリーンの「VS」は消す
-        startOrder();
+        if (LIVE) startLive();
+        else startOrder();
       }
       break;
     case "order": {
@@ -742,6 +849,9 @@ export function updatePhase(dt: number): void {
       if (settled && bs.pendingHits === 0 && !bs.screen.busy && fallQueue.length === 0) endTurn();
       break;
     }
+    case "live":
+      updateLive(dt);
+      break;
     default:
       break;
   }

@@ -1,5 +1,6 @@
 // フリーモードのコンティニュー・ゲームオーバー・クリア
 
+import { liveLineupOk } from "./battleConfig";
 import { unlockAudio } from "./sound";
 import { CLEAR_LEVEL, DEBUG_MODE, DEMO_MODE } from "./freeConfig";
 import { slot } from "./freeBoard";
@@ -187,6 +188,9 @@ function showClear(): void {
   dialogEl.querySelector("#clearToTitle")!.addEventListener("click", () => location.reload());
 }
 
+/** バトルモードの遊び方（交互／同時）を覚えておく場所 */
+const RULE_KEY = "coinPusherClaude.battleRule.v1";
+
 /** タイトル画面を出す（止まったゲーム画面の上に重ねる） */
 export function showTitle(): void {
   document.body.classList.add("titleMode");
@@ -236,7 +240,10 @@ export function showTitle(): void {
     `</section>` +
     `<section class="mode battle">` +
     `<h2>バトルモード</h2>` +
-    `<p class="desc">素早さで決まる順番にコインを落として戦おう。1 台を交代で使えば 4 人まで遊べる</p>` +
+    `<p class="desc">コインを落として戦おう。1 台の端末で 4 人まで遊べる</p>` +
+    // 遊び方の切り替え：交互（素早さで決まる順番に投入する）と、同時（両チームが同時に投入する。1 対 1 だけ）
+    `<div class="ruleSwitch"><button data-rule="turn">交互（順番制）</button><button data-rule="live">同時（リアルタイム）</button></div>` +
+    `<div class="ruleNote"></div>` +
     `<div class="lineupGrid">` +
     `<span></span><span class="colHead singles">シングルス</span><span class="colHead doubles">ダブルス</span>` +
     row(1, ["1-C"], ["1C-CC"]) +
@@ -249,10 +256,37 @@ export function showTitle(): void {
     // 作者の表記。ソースコードの置き場所（GitHub）へのリンクも兼ねる
     `<a class="credit" href="https://github.com/thikuson/CoinPusherClaude" target="_blank" rel="noopener">© 2026 thikuson</a>`;
   document.body.appendChild(title);
+  // 遊び方（交互／同時）の切り替え。選んだ方はブラウザーに覚えておく。
+  // 同時モードは 1 対 1 だけなので、それ以外の組み合わせのボタンは押せなくする
+  let rule = "turn";
+  try {
+    rule = localStorage.getItem(RULE_KEY) === "live" ? "live" : "turn";
+  } catch {
+    // 読めないときは交互で始める
+  }
+  const applyRule = () => {
+    title.querySelectorAll<HTMLButtonElement>(".ruleSwitch button").forEach((b) => b.classList.toggle("on", b.dataset.rule === rule));
+    title.querySelectorAll<HTMLButtonElement>(".lineup").forEach((b) => (b.disabled = rule === "live" && !liveLineupOk(b.dataset.vs!)));
+    title.querySelector(".ruleNote")!.textContent =
+      rule === "live" ? "両チームが同時にコインを投入する。シングルスだけ（2 人は 1 台で同時に操作）" : "素早さで決まる順番に投入する。人が交代で操作する";
+    try {
+      localStorage.setItem(RULE_KEY, rule);
+    } catch {
+      // 保存できなくても、この場の設定としては使える
+    }
+  };
+  title.querySelectorAll<HTMLButtonElement>(".ruleSwitch button").forEach((b) => {
+    b.addEventListener("click", () => {
+      rule = b.dataset.rule!;
+      applyRule();
+    });
+  });
+  applyRule();
   // バトルモードは台の作りが違うので、URL に ?battle と組み合わせ（&vs=左-右）を付けて読み込み直す（entry.ts で振り分ける）
+  // 同時モードは、さらに &rule=live を付ける
   title.querySelectorAll<HTMLButtonElement>(".lineup").forEach((btn) => {
     btn.addEventListener("click", () => {
-      location.href = `${location.pathname}?battle&vs=${btn.dataset.vs}`;
+      location.href = `${location.pathname}?battle&vs=${btn.dataset.vs}${rule === "live" ? "&rule=live" : ""}`;
     });
   });
   const start = (load: boolean) => {

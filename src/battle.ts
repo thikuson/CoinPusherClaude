@@ -11,6 +11,8 @@
 //   HP・手持ち・SP は 1 人ずつ別に持ち、2 人とも倒れた（または手持ちが尽きた）チームの負け
 // ・デモ（?battle&demo、ダブルスは ?battle&mode=doubles&demo）では、キャラをくじで選び、1P の番も CPU が動かして、
 //   トーナメントを自動で進める。終わったら、キャラを選び直して最初からやり直す
+// ・同時モード（?battle&vs=1-C&rule=live、1P 対 2P は vs=1-2）では、番を待たずに両チームが同時に投入する。
+//   コインには持ち主のチームの色があり、受け皿に落ちたコインの色のチームが攻撃する（battleLive.ts）
 // ・デバッグ（?battle&debug、ダブルスは ?battle&mode=doubles&debug）では、試合中に数字キーで状態をすぐに変えられる
 //   （1：全員の HP を 20 にする、2：全員の SP を最大にする）。それ以外は通常どおり遊べる
 //
@@ -20,6 +22,7 @@
 //   battleBoard.ts     ：描画の準備、物理世界、台・プッシャー・コイン・メダル・投入機
 //   battlePhysics.ts   ：物理の 1 ステップ（プッシャーを動かし、落ちたコインを調べる）
 //   battleTurn.ts      ：試合の進行（コインが落ちたとき・攻撃・スキル・順番のゲージ・ターンの切り替え）
+//   battleLive.ts      ：同時モードの進行（投入枠の回復・ガード・制限時間）
 //   battleCpu.ts       ：CPU の動き
 //   battleInput.ts     ：人の操作（マウス・タッチ・キーボード）
 //   battleHud.ts       ：画面の表示（上下の枠・時計・帯・お知らせ・一時停止と音）とカメラ
@@ -32,9 +35,9 @@
 
 import * as THREE from "three";
 import { CHAR_IDS, type CharId } from "./battleChars";
-import { DEMO, FRONT_Z, MAX_STEPS_PER_FRAME, RUSH_COINS, RUSH_TIME, SIM, STEP, urlParams } from "./battleConfig";
+import { DEMO, FRONT_Z, LIVE, MAX_STEPS_PER_FRAME, RUSH_COINS, RUSH_TIME, SIM, STEP, urlParams } from "./battleConfig";
 import { bs, chosenTarget, controller, isHuman, membersOf, selectedTarget, stats, turnNumber } from "./battleState";
-import { BONUS_KINDS, type BonusId, Launcher, WARMUP_STEPS, bonusItems, camera, coinMesh, coins, pusherBody, pusherMesh, renderer, scene, skillMedalQueue, slipColliders, world } from "./battleBoard";
+import { BONUS_KINDS, type BonusId, Launcher, WARMUP_STEPS, bonusItems, camera, coinMesh, coinMesh2, coins, teamOfCoin, pusherBody, pusherMesh, renderer, scene, skillMedalQueue, slipColliders, world } from "./battleBoard";
 import { stepPhysics } from "./battlePhysics";
 import { SKILL_SLIP_TIME, applyDamage, finishInput, gainTrails, launchFallTrails, onBonusWon, onSideLost, requestDrop, setSlippery, spillFrom, updatePhase, useSkill } from "./battleTurn";
 import { FAST_SPEED, dialogEl, fastForward, setFastIdle, showBigHit, showTurnResult, updateBand, updateCamera, updateOrderBar, updateUi } from "./battleHud";
@@ -101,8 +104,12 @@ if (import.meta.env.DEV) {
     get screen() {
       return bs.screen;
     },
+    // 試合の状態そのもの（人の割り当てを変えて、2 人の試合を確かめるときなどに使う）
+    get bs() {
+      return bs;
+    },
     target: (i: number) => (chosenTarget[Math.max(0, controller())] = i),
-    state: () => ({ phase: bs.phase, koBlend: bs.koBlend, koHold: bs.koHold, half: bs.half, clock: bs.clock, turn: turnNumber(), owner: bs.owner, selectedTarget: selectedTarget(), controller: controller(), turnTarget: bs.turnTarget, drops: bs.drops, maxDrops: bs.maxDrops, combo: bs.combo, turnLeft: bs.turnLeft, phaseTime: bs.phaseTime, quietTime: bs.quietTime, coins: coins.length, payoutLeft: bs.payoutLeft, pendingHits: bs.pendingHits, turnCoins: bs.turnCoins.length, rushLeft: bs.rushLeft, rushDrop: bs.rushDrop }),
+    state: () => ({ live: LIVE, liveTime: bs.liveTime, hands: bs.fighters?.map((f) => f.hand), guards: bs.fighters?.map((f) => f.guard), hps: bs.fighters?.map((f) => f.hp), sps: bs.fighters?.map((f) => f.sp), phase: bs.phase, koBlend: bs.koBlend, koHold: bs.koHold, half: bs.half, clock: bs.clock, turn: turnNumber(), owner: bs.owner, selectedTarget: selectedTarget(), controller: controller(), turnTarget: bs.turnTarget, drops: bs.drops, maxDrops: bs.maxDrops, combo: bs.combo, turnLeft: bs.turnLeft, phaseTime: bs.phaseTime, quietTime: bs.quietTime, coins: coins.length, payoutLeft: bs.payoutLeft, pendingHits: bs.pendingHits, turnCoins: bs.turnCoins.length, rushLeft: bs.rushLeft, rushDrop: bs.rushDrop }),
     /** 指定した秒数だけ、ゲームの進行（物理・CPU・ターン）を一気に進める */
     run: (sec: number) => {
       for (let t = 0; t < sec; t += STEP) {
@@ -116,9 +123,9 @@ if (import.meta.env.DEV) {
         updateCamera(STEP);
       }
     },
-    drop: () => requestDrop(bs.owner),
+    drop: (side = bs.owner) => requestDrop(side),
     endInput: () => finishInput("end"),
-    skill: () => useSkill(bs.owner),
+    skill: (side = bs.owner) => useSkill(side),
     setSp: (side: 0 | 1, n: number) => (bs.fighters[side].sp = n),
     setHp: (side: 0 | 1, n: number) => {
       bs.fighters[side].hp = n;
@@ -146,7 +153,8 @@ let acc = 0;
  * 結果が出るまで）と、交代の確認を待っている間は、ふつうの速さで進める
  */
 function fastNow(): boolean {
-  return fastForward() && !fastIdle();
+  // 同時モードは、いつも人が操作しているので、早送りはしない
+  return !LIVE && fastForward() && !fastIdle();
 }
 /**
  * 早送りが効かない場面か（人の番と、交代の確認を待っている間）。
@@ -155,7 +163,7 @@ function fastNow(): boolean {
  */
 function fastIdle(): boolean {
   const humanTurn = isHuman(bs.owner) && (bs.phase === "turn" || bs.phase === "settle" || bs.phase === "result");
-  return humanTurn || bs.waitingHandoff;
+  return LIVE || humanTurn || bs.waitingHandoff;
 }
 
 function frame(now: number): void {
@@ -210,16 +218,22 @@ export function syncMeshes(): void {
   pusherMesh.position.set(pp.x, pp.y, pp.z);
   for (const b of bonusItems) b.syncMesh();
   for (const l of bs.launchers) l.syncMesh();
+  // 同時モードでは、右のチームのコインを、色の違う 2 つ目のメッシュで描く
+  let n1 = 0;
+  let n2 = 0;
   for (let i = 0; i < coins.length; i++) {
     const t = coins[i].translation();
     const r = coins[i].rotation();
     tmpPos.set(t.x, t.y, t.z);
     tmpQuat.set(r.x, r.y, r.z, r.w);
     tmpMat.compose(tmpPos, tmpQuat, one);
-    coinMesh.setMatrixAt(i, tmpMat);
+    if (LIVE && teamOfCoin(coins[i]) === 1) coinMesh2.setMatrixAt(n2++, tmpMat);
+    else coinMesh.setMatrixAt(n1++, tmpMat);
   }
-  coinMesh.count = coins.length;
+  coinMesh.count = n1;
   coinMesh.instanceMatrix.needsUpdate = true;
+  coinMesh2.count = n2;
+  coinMesh2.instanceMatrix.needsUpdate = true;
 }
 
 // ?battle&vs=1-2&chars=panda,cat のようにキャラが決まっていれば（「同じキャラでもう一度」のとき）、

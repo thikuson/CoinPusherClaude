@@ -34,13 +34,17 @@ export interface TouchPadOptions {
    * 指を離しても投入はしない。スライダーを見せるか（↑・↓ の代わりにするか）は style.css で決める
    */
   slide?: (pos: number) => void;
+  /** 外側の枠に足すクラス（バトルの同時モードで 2 人が使うとき、左右に分けて置くのに使う） */
+  className?: string;
+  /** ↑ / ↓ を押している間に、keys に入れるキーの名前（2 人で使うとき、人ごとに分ける。なければ ArrowUp / ArrowDown） */
+  codes?: [string, string];
 }
 
 /** 操作ボタンを作って画面に置く。返り値はボタンの外側の枠 */
 export function createTouchPad(opts: TouchPadOptions): HTMLElement {
   const el = document.createElement("div");
   el.id = "touchPad";
-  el.className = "gameUi";
+  el.className = opts.className ? `gameUi ${opts.className}` : "gameUi";
   el.innerHTML =
     `<button class="turn up" aria-label="奥へ向ける">↑</button>` +
     `<button class="turn down" aria-label="手前へ向ける">↓</button>` +
@@ -74,8 +78,9 @@ export function createTouchPad(opts: TouchPadOptions): HTMLElement {
     // つかめなかったときに、指がボタンの外で離されても押したままにならないようにする
     btn.addEventListener("pointerleave", release);
   };
-  hold(el.querySelector<HTMLElement>(".up")!, "ArrowUp", 1);
-  hold(el.querySelector<HTMLElement>(".down")!, "ArrowDown", -1);
+  const [upCode, downCode] = opts.codes ?? ["ArrowUp", "ArrowDown"];
+  hold(el.querySelector<HTMLElement>(".up")!, upCode, 1);
+  hold(el.querySelector<HTMLElement>(".down")!, downCode, -1);
 
   // 投入：押した瞬間に投入する（click を待つと、素早く連打したときに取りこぼすため）
   el.querySelector<HTMLElement>(".drop")!.addEventListener("pointerdown", (ev) => {

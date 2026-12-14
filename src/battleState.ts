@@ -5,12 +5,20 @@ import RAPIER from "@dimforge/rapier3d-simd-compat";
 import { playHeal } from "./sound";
 import type { BattleScreen } from "./battleScreen";
 import type { CharDef } from "./battleChars";
-import { AUTO_1P, BASE_DAMAGE, HUMANS, PLAYERS, SP_MAX, TURN_TIME, comboMultiplier, dropMultiplier } from "./battleConfig";
+import { AUTO_1P, BASE_DAMAGE, HUMANS, LIVE, LIVE_DAMAGE_MUL, PLAYERS, SP_MAX, TURN_TIME, comboMultiplier, dropMultiplier } from "./battleConfig";
 import type { Launcher } from "./battleBoard";
 
 /** その選手を人が動かすか（false なら CPU が動かす。自動対戦とデモでは、いつも CPU） */
 export function isHuman(i: number): boolean {
   return !AUTO_1P && i >= 0 && (bs.matchPlayers[i] ?? 0) > 0;
+}
+
+/**
+ * いまの試合が、同時モードで人が 2 人の試合か（1 台の端末で 2 人が同時に操作する）。
+ * 2 人で出るトーナメントでも、人と CPU の試合では 1 人用の操作と表示にする
+ */
+export function liveTwoNow(): boolean {
+  return LIVE && !AUTO_1P && !!bs.fighters && bs.fighters.filter((f) => isHuman(f.idx)).length === 2;
 }
 
 /** 札の決まり：人は「1P」〜「4P」、人が 1 人だけのときの味方の CPU は「バディ」、ほかは「CPU」 */
@@ -82,6 +90,14 @@ interface Fighter {
   atb: number; // 順番のゲージ（素早さの速さで 0 から 1 へ進み、1 に届いた方の番になる）
   boost: number; // 自分の番の間に得たゲージの前進（番を終えて左端から始めるときに、一気に進む）
   gold: number; // もらったゴールドラッシュの回数（GOLD_TURNS の何番目までもらったか）
+  // ここから下は同時モードだけで使う（hand は「いま投入できる枚数（投入枠）」として使う）
+  regen: number; // 投入枠の回復の進み具合（0〜1。1 に届いたら 1 枚回復する）
+  hasteLeft: number; // 投入枠の回復が速くなる残り秒数
+  slowLeft: number; // 投入枠の回復が遅くなる残り秒数
+  skillCd: number; // スキルを次に使えるまでの残り秒数
+  combo: number; // いまのコンボ数（チームごと）
+  comboTimer: number; // コンボが途切れるまでの残り秒数
+  dmgDealt: number; // 与えたダメージの合計（飛び散るコインの区切りを数える）
 }
 
 /** 攻撃力の増減。手番の番号 from〜to の間だけ効く（いまは使うスキルがないが、仕組みは残しておく） */
@@ -97,7 +113,8 @@ export const mods: Mod[] = [];
 //   select：キャラ選択 / bracket：トーナメント表 / intro：試合開始の演出 / order：順番のゲージが進む
 //   banner：ターンの切り替わりの表示
 //   turn：コインを投入できる / settle：投入を終えて、コインが落ちきるのを待つ / over：勝負がついた
-type Phase = "select" | "bracket" | "intro" | "order" | "banner" | "turn" | "settle" | "result" | "over";
+//   live：同時モードの試合中（両チームが同時に投入する）
+type Phase = "select" | "bracket" | "intro" | "order" | "banner" | "turn" | "settle" | "result" | "live" | "over";
 // 人が枠をクリックして選んだ攻撃の相手（選手の番号ごと。-1 なら選んでいない＝ランダム）
 export const chosenTarget = [-1, -1, -1, -1];
 /**
@@ -212,13 +229,16 @@ export function atkMul(side: number, at = bs.half): number {
 }
 
 /** 受け皿にコインが落ちたときのダメージと、回避されたか */
-export function rollDamage(att: number, target: number, comboNow: number): { dmg: number; miss: boolean } {
+/** @param mul そのほかの倍率（同時モードで、受け皿の相手側に落ちたコインは LIVE_AWAY_RATE） */
+export function rollDamage(att: number, target: number, comboNow: number, mul = 1): { dmg: number; miss: boolean } {
   const A = bs.fighters[att];
   const D = bs.fighters[target];
   const atk = A.char.atk * atkMul(att);
   const miss = Math.random() < D.char.eva;
   const guard = 1 - D.guard;
-  const dmg = Math.max(1, Math.round((BASE_DAMAGE * atk * dropMultiplier(bs.drops) * comboMultiplier(comboNow) * guard) / D.char.def));
+  // 同時モードには 1 ターンの投入枚数がないので、決まった倍率を使う
+  const dropMul = LIVE ? LIVE_DAMAGE_MUL : dropMultiplier(bs.drops);
+  const dmg = Math.max(1, Math.round((BASE_DAMAGE * atk * dropMul * mul * comboMultiplier(comboNow) * guard) / D.char.def));
   return { dmg, miss };
 }
 
@@ -276,6 +296,10 @@ interface BattleState {
   payoutLeft: number;
   payoutTimer: number;
   rushDrop: number;
+  rushDropTeam: [number, number];
+  payoutTeam: [number, number];
+  liveTime: number;
+  liveGold: number;
   rushDropTimer: number;
   rushLeft: number;
   slipLeft: number;
@@ -325,6 +349,10 @@ export const bs: BattleState = {
   payoutLeft: 0, // 払い出し口から落とすコインの残り
   payoutTimer: 0,
   rushDrop: 0, // ラッシュメダルで、上の段（プッシャーの上）に降らせるコインの残り
+  rushDropTeam: [0, 0], // 同時モード：チームごとの、上の段に降らせるコインの残り（そのチームの側に、そのチームの色で降る）
+  payoutTeam: [0, 0], // 同時モード：チームごとの、払い出し口から降らせるコインの残り（同上）
+  liveTime: 0, // 同時モード：試合が始まってからの秒数
+  liveGold: 0, // 同時モード：起きたゴールドラッシュの回数
   rushDropTimer: 0,
   rushLeft: 0, // プッシャーが速く動く残り秒数
   slipLeft: 0, // 台の上が滑りやすい残り秒数（ペンギンのスキル）

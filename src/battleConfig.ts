@@ -7,6 +7,15 @@ export const urlParams = new URLSearchParams(location.search);
  */
 const LINEUPS = ["1-C", "1-2", "1C-CC", "12-CC", "1C-2C", "12-3C", "1C-23", "12-34"];
 const vsParam = urlParams.get("vs");
+/**
+ * 同時モード（?battle&vs=1-C&rule=live）。両チームが同時にコインを投入して戦う（ふつうは交互＝順番制）。
+ * いまはシングルス（1 対 CPU・1 対 2）だけ。ダブルスの割り当てが付いていたら、交互モードで遊ぶ
+ */
+const LIVE_LINEUPS = ["1-C", "1-2"];
+/** 同時モードで選べる組み合わせか（タイトル画面のボタンを暗くするのにも使う） */
+export function liveLineupOk(vs: string): boolean {
+  return LIVE_LINEUPS.includes(vs);
+}
 /** いまの割り当て（vs がなければ、これまでの URL（?battle、?battle&mode=doubles）と同じ「1P 対 CPU」「1P・バディ対 CPU・CPU」） */
 export const LINEUP = vsParam && LINEUPS.includes(vsParam) ? vsParam : urlParams.get("mode") === "doubles" ? "1C-CC" : "1-C";
 /** ダブルス（2 対 2）で遊ぶか。false ならシングルス（1 対 1） */
@@ -45,6 +54,8 @@ export const DEMO = !SIM && urlParams.has("demo");
 export const DEBUG = !SIM && !DEMO && urlParams.has("debug");
 /** 人の番も CPU が動かすか（自動対戦とデモ） */
 export const AUTO_1P = SIM || DEMO;
+/** 同時モードで遊ぶか（自動対戦は交互モードだけ） */
+export const LIVE = !SIM && urlParams.get("rule") === "live" && liveLineupOk(LINEUP);
 
 // ---------------------------------------------------------------
 // 台の寸法（フリーモードの台の 2/3 ほど。コインの大きさは同じ）
@@ -128,6 +139,24 @@ export const BIG_HIT_EVERY = 4; // そのあとは、この枚数ごとに演出
 export const SP_PER_COIN = 0.5; // 受け皿にコインが 1 枚落ちるごとにたまる SP
 export const SP_MAX = 20; // SP の上限
 export const START_SP = 2; // 最初の SP
+
+// ---------------------------------------------------------------
+// 同時モードのルール（番がないので、交互モードの「1 ターン」の決まりの代わりに使う）
+// ---------------------------------------------------------------
+export const LIVE_TIME = 180; // 試合の制限時間（秒）。過ぎたら HP で判定する
+export const LIVE_GOLD_AT = [60, 120]; // ゴールドラッシュが起きる、試合開始からの秒数
+// 投入できるコイン（投入枠）が 1 枚回復するまでの秒数（素早さ 1.0 のとき。素早さで割る）。
+// 枠の上限は、キャラの 1 ターンの上限（maxDrops）と同じ
+export const LIVE_REGEN = 1.6;
+export const LIVE_SPEED_TIME = 8; // 素早さのスキル・メダルで、回復が速く（遅く）なる秒数
+export const LIVE_HASTE = 2; // 速くなるときの、回復の速さの倍率
+export const LIVE_SLOW = 0.5; // 遅くなるときの、回復の速さの倍率
+export const LIVE_GUARD_MAX = 0.5; // 投入枠が満タンのときのガード（受けるダメージの減る割合）。残りの枠の割合に比例する
+export const LIVE_SKILL_COOLDOWN = 10; // スキルを使ったあと、次に使えるまでの秒数
+// 同時モードのダメージの倍率（交互モードの「投入した枚数による倍率」の代わり。数字は遊びながら調整する）
+export const LIVE_DAMAGE_MUL = 2.5;
+// 自分の色のコインが、受け皿の相手側の半分に落ちたときのダメージの割合（自分の側で押し出すほど得になるように）
+export const LIVE_AWAY_RATE = 0.5;
 
 /**
  * 投入した枚数によるダメージの倍率（1 枚で 1.1 倍、6 枚で 2.0 倍）。

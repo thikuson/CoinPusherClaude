@@ -3,9 +3,9 @@
 import { playDefeat, playFanfare, playFirework, playTally, playVictory } from "./sound";
 import { BattleScreen } from "./battleScreen";
 import type { CharDef } from "./battleChars";
-import { BONUS_STARTS, DEMO, HUMANS, MAX_TURNS, SIM, START_HAND, START_SP } from "./battleConfig";
+import { BONUS_STARTS, DEMO, HUMANS, LIVE, MAX_TURNS, SIM, START_HAND, START_SP } from "./battleConfig";
 import { aliveOf, bs, chosenTarget, membersOf, mods, newTourStat, otherTeam, slotsOf, spillQueue, stats, teamLabel, teamOf, tourStats, wonCoins } from "./battleState";
-import { BONUS_HALF_H, WARMUP_STEPS, bonusItems, coins, pickBonusKind, placeStartCoins, screenBezels, screenMat, screenMesh, skillMedalQueue, world } from "./battleBoard";
+import { BONUS_HALF_H, WARMUP_STEPS, bonusItems, coins, removeCoinBody, pickBonusKind, placeStartCoins, screenBezels, screenMat, screenMesh, skillMedalQueue, skillMedalTeams, world } from "./battleBoard";
 import { removeTempMedal, stepPhysics } from "./battlePhysics";
 import { fallQueue, gainTrails, setSlippery } from "./battleTurn";
 import { KO_CAM_TIME, KO_CAM_TIME_SUB, buildBottom, buildOrderBar, buildTop, dialogEl, hideBanner, hideHandoff, hideTurnResult, layoutBand, showBanner, updateCamera } from "./battleHud";
@@ -197,11 +197,12 @@ export function endGame(winner: 0 | 1 | 2, reason: string, delay = 2.2): void {
 // ---------------------------------------------------------------
 /** 台を最初の状態に戻す（2 試合目からの前に呼ぶ） */
 function resetTable(): void {
-  for (const c of coins) world.removeRigidBody(c);
+  for (const c of coins) removeCoinBody(c);
   coins.length = 0;
   // スキルで落としたメダルは片付ける（残りの予約も消す）
   for (const b of bonusItems.filter((o) => o.temp)) removeTempMedal(b);
   skillMedalQueue.length = 0;
+  skillMedalTeams.length = 0;
   bonusItems.forEach((b, i) => {
     if (b.body) world.removeRigidBody(b.body);
     b.body = null;
@@ -214,6 +215,8 @@ function resetTable(): void {
   wonCoins.clear();
   spillQueue.length = 0;
   bs.rushDrop = 0;
+  bs.rushDropTeam = [0, 0];
+  bs.payoutTeam = [0, 0];
   bs.rushLeft = 0;
   if (bs.slipLeft > 0) setSlippery(false);
   bs.slipLeft = 0;
@@ -251,7 +254,18 @@ export function startMatch(cpu: Entry, me: Entry): void {
     atb: 0,
     boost: 0,
     gold: 0,
+    // 同時モード：投入枠は満タンから始める
+    regen: 0,
+    hasteLeft: 0,
+    slowLeft: 0,
+    skillCd: 0,
+    combo: 0,
+    comboTimer: 0,
+    dmgDealt: 0,
   }));
+  if (LIVE) for (const f of bs.fighters) f.hand = f.char.maxDrops;
+  bs.liveTime = 0;
+  bs.liveGold = 0;
   bs.clock = 0;
   bs.half = 0;
   bs.owner = -1;
@@ -274,6 +288,8 @@ export function startMatch(cpu: Entry, me: Entry): void {
   bs.screen?.texture.dispose();
   bs.screen = new BattleScreen(bs.fighters.map((f) => f.char));
   bs.screen.maxTurn = MAX_TURNS;
+  // 同時モードでは、両チームのコンボが同時に続くので、コンボの数をチームごとに、それぞれのキャラの頭の上に出す
+  bs.screen.comboSplit = LIVE;
   // とどめの攻撃が動き出す瞬間に、カメラをスクリーンへ寄せ始める（アッパーの出だしから寄った状態で見せる）
   bs.screen.onFirework = () => playFirework();
   bs.screen.onFinisher = (target) => {

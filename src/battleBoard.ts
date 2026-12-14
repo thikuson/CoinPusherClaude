@@ -3,8 +3,8 @@
 import * as THREE from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import RAPIER from "@dimforge/rapier3d-simd-compat";
-import { createCoinMaterials } from "./coinTexture";
-import { BONUS_STARTS, COIN_H, COIN_R, FRONT_Z, HOOD_BOTTOM, HOOD_DEPTH, MAX_COINS, PAYOUT_HALF_W, PUSHER_CENTER_Y, PUSHER_FRONT_MAX, PUSHER_FRONT_MIN, PUSHER_HALF_D, PUSHER_HALF_H, PUSHER_PERIOD, PUSHER_TOP, SCREEN_H, SCREEN_W, SCREEN_Y, SIDE_GAP_W, SIDE_GAP_Z0, SIDE_GAP_Z1, STEP, TABLE_HALF_W, WALL_TOP, WALL_Z } from "./battleConfig";
+import { SILVER_BLUE, createCoinMaterials } from "./coinTexture";
+import { BONUS_STARTS, COIN_H, LIVE, COIN_R, FRONT_Z, HOOD_BOTTOM, HOOD_DEPTH, MAX_COINS, PAYOUT_HALF_W, PUSHER_CENTER_Y, PUSHER_FRONT_MAX, PUSHER_FRONT_MIN, PUSHER_HALF_D, PUSHER_HALF_H, PUSHER_PERIOD, PUSHER_TOP, SCREEN_H, SCREEN_W, SCREEN_Y, SIDE_GAP_W, SIDE_GAP_Z0, SIDE_GAP_Z1, STEP, TABLE_HALF_W, WALL_TOP, WALL_Z } from "./battleConfig";
 import { bs } from "./battleState";
 
 await RAPIER.init();
@@ -12,6 +12,8 @@ await RAPIER.init();
 // フリーモード用の枚数表示は使わないので外す
 document.getElementById("hud")?.remove();
 document.body.classList.add("battleMode");
+// 同時モードでは、順番制の表示（順番の線・ターン終了・早送りなど）を style.css で隠す
+if (LIVE) document.body.classList.add("liveMode");
 
 // ---------------------------------------------------------------
 // 描画の準備
@@ -245,6 +247,41 @@ coinMesh.count = 0;
 coinMesh.frustumCulled = false;
 scene.add(coinMesh);
 export const coins: RAPIER.RigidBody[] = [];
+// 同時モードでは、コインに持ち主のチームの色を付ける（左のチームは金色、右のチームは青みがかった銀色）。
+// 台の上で入り乱れても、色で「だれのコインか」がわかり、受け皿に落ちたら持ち主のチームの攻撃になる。
+// 右のチームのコインは、材質の違う 2 つ目の InstancedMesh で描く
+export const coinMesh2 = new THREE.InstancedMesh(coinGeo, createCoinMaterials(SILVER_BLUE), MAX_COINS);
+coinMesh2.castShadow = true;
+coinMesh2.receiveShadow = true;
+coinMesh2.count = 0;
+coinMesh2.frustumCulled = false;
+scene.add(coinMesh2);
+/** コインの持ち主のチーム（同時モードだけ使う） */
+export const coinTeam = new Map<RAPIER.RigidBody, 0 | 1>();
+/** そのコインの持ち主のチーム（同時モードでないとき、または持ち主のないコインは -1） */
+export function teamOfCoin(c: RAPIER.RigidBody): 0 | 1 | -1 {
+  return coinTeam.get(c) ?? -1;
+}
+/** ペンギンのスキルで、いま滑りやすくしているチーム（同時モード。-1 ならなし） */
+export const slipCoin = { team: -1 };
+const COIN_FRICTION = 0.55;
+/** 同時モードで、そのチームのコインだけを滑りやすくする（ペンギンのスキル）か、元に戻す */
+export function setCoinSlippery(team: number, on: boolean, friction: number): void {
+  slipCoin.team = on ? team : -1;
+  for (const c of coins) if (coinTeam.get(c) === team) applyCoinFriction(c, on, friction);
+}
+function applyCoinFriction(c: RAPIER.RigidBody, on: boolean, friction: number): void {
+  const col = c.collider(0);
+  col.setFriction(on ? friction : COIN_FRICTION);
+  // 床やプッシャーの摩擦と平均せずに、低い方（コインの値）を使わせる
+  col.setFrictionCombineRule(on ? RAPIER.CoefficientCombineRule.Min : RAPIER.CoefficientCombineRule.Average);
+}
+export const SLIP_COIN_FRICTION = 0.12;
+/** コインを片付ける（物理世界から外し、持ち主の記録も消す） */
+export function removeCoinBody(c: RAPIER.RigidBody): void {
+  coinTeam.delete(c);
+  world.removeRigidBody(c);
+}
 const COIN_ANGULAR_DAMPING = 2.0;
 export const CCD_SPEED = 2.5;
 export const CCD_CHECK_INTERVAL = 4;
@@ -255,6 +292,7 @@ export function spawnCoin(
   linvel = { x: 0, y: 0, z: 0 },
   angvel = { x: 0, y: 0, z: 0 },
   angularDamping = COIN_ANGULAR_DAMPING,
+  team: 0 | 1 | -1 = pos.x < 0 ? 0 : 1,
 ): RAPIER.RigidBody | null {
   if (coins.length >= MAX_COINS) return null;
   const body = world.createRigidBody(
@@ -269,13 +307,18 @@ export function spawnCoin(
   );
   world.createCollider(
     RAPIER.ColliderDesc.cylinder(COIN_H / 2, COIN_R)
-      .setFriction(0.55)
+      .setFriction(COIN_FRICTION)
       .setRestitution(0.03)
       .setDensity(1)
       .setActiveEvents(RAPIER.ActiveEvents.COLLISION_EVENTS),
     body,
   );
   coins.push(body);
+  // 同時モードでは、持ち主のチームを覚える（指定がなければ、出した位置が台の左半分なら左のチーム、右半分なら右のチーム）
+  if (LIVE && team >= 0) {
+    coinTeam.set(body, team as 0 | 1);
+    if (slipCoin.team === team) applyCoinFriction(body, true, SLIP_COIN_FRICTION);
+  }
   return body;
 }
 
@@ -411,14 +454,22 @@ function bonusMaterials(kind: BonusKind): THREE.Material[] {
 }
 const bonusGeo = new THREE.CylinderGeometry(BONUS_R, BONUS_R, BONUS_HALF_H * 2, 36);
 
+/**
+ * 同時モードで台に置くメダルの種類。回復・ボムは HP を直接動かしてコインの押し合いの勝負を崩し、
+ * 素早さのメダルは効き方（投入枠の回復の速さ）がわかりにくいので、台には置かない
+ * （ウサギ・コアラのスキルで落ちてくるメダルは、種類を指定して出すので、これまでどおり出る）
+ */
+const LIVE_BONUS_IDS: BonusId[] = ["bag", "shower", "sp", "rush"];
+
 export function pickBonusKind(): BonusKind {
-  const total = BONUS_KINDS.reduce((s, k) => s + k.weight, 0);
+  const kinds = LIVE ? BONUS_KINDS.filter((k) => LIVE_BONUS_IDS.includes(k.id)) : BONUS_KINDS;
+  const total = kinds.reduce((s, k) => s + k.weight, 0);
   let r = Math.random() * total;
-  for (const k of BONUS_KINDS) {
+  for (const k of kinds) {
     r -= k.weight;
     if (r < 0) return k;
   }
-  return BONUS_KINDS[0];
+  return kinds[0];
 }
 
 export class BonusItem {
@@ -471,6 +522,8 @@ export const bonusItems = BONUS_STARTS.map((p) => new BonusItem(pickBonusKind(),
 
 // スキルで落とすメダル（ウサギ・コアラ）。スクリーンの下の払い出し口から、1 枚ずつ順に落とす
 export const skillMedalQueue: BonusId[] = [];
+/** スキルで落とすメダルを使ったチーム（skillMedalQueue と同じ順。同時モードで、そのチームの側に落とすのに使う） */
+export const skillMedalTeams: number[] = [];
 
 // ---------------------------------------------------------------
 // 投入機（左が 1P、右が CPU）。フリーモードの投入機を、台の大きさに合わせて小さくしたもの。
@@ -675,8 +728,9 @@ export class Launcher {
       if ((p.x - pos.x) ** 2 + (p.y - pos.y) ** 2 + (p.z - pos.z) ** 2 < (COIN_R * 2 + 0.03) ** 2) return;
     }
     this.pending--;
-    // 手持ちが減るのは、いま番のキャラ（ダブルスでは、同じ投入機を 2 人で使う）
-    if (bs.owner >= 0) bs.fighters[bs.owner].hand--;
+    // 手持ちが減るのは、いま番のキャラ（ダブルスでは、同じ投入機を 2 人で使う）。
+    // 同時モードでは、投入した時点で投入枠を減らしているので、ここでは減らさない
+    if (!LIVE && bs.owner >= 0) bs.fighters[bs.owner].hand--;
     const speed = CHUTE_START_SPEED + Math.random() * 0.3;
     const dir = chuteDirL.clone().applyQuaternion(q);
     const normal = chuteNormL.clone().applyQuaternion(q);
@@ -686,7 +740,7 @@ export class Launcher {
       .setFromAxisAngle(new THREE.Vector3(1, 0, 0), lean)
       .multiply(standingL)
       .premultiply(q);
-    const body = spawnCoin(pos, rot, { x: dir.x * speed, y: dir.y * speed, z: dir.z * speed }, spin, 0.4);
+    const body = spawnCoin(pos, rot, { x: dir.x * speed, y: dir.y * speed, z: dir.z * speed }, spin, 0.4, this.side);
     if (body) {
       this.rolling.push(body);
       bs.turnCoins.push(body);

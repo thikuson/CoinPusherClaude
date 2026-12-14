@@ -26,6 +26,23 @@ export interface SkillDef {
   desc: string;
 }
 
+/** 同時モードでのスキルの説明（番がないので、効き方を読み替えたもの。効果の中身は battleTurn.ts の useSkill） */
+const LIVE_DESC: Record<SkillEffect, string> = {
+  slowFoe: "約 8 秒、相手の投入枠の回復が遅くなる",
+  hasteSelf: "投入枠がすぐ満タンになり、約 8 秒、回復も速くなる",
+  pusherRush: "約 10 秒プッシャーが速く動く（相手にも効く）",
+  upperRain6: "自分の側の上の段に、自分の色のコインが 6 枚降ってくる",
+  maxDrops10: "投入枠が 5 枚増える（10 枚まで。上限を超えた分を使い切るまで回復しない）",
+  speedMedals: "自分の側に、素早さアップと素早さダウンのメダルが落ちてくる",
+  rushBombMedals: "自分の側に、ラッシュメダルとボムメダルが落ちてくる",
+  slipperyTable: "約 6 秒、自分の色のコインだけが滑りやすくなる",
+};
+
+/** スキルの説明（同時モードでは、同時モード用の説明） */
+export function skillDesc(s: SkillDef, live: boolean): string {
+  return live ? LIVE_DESC[s.effect] : s.desc;
+}
+
 export interface CharDef {
   id: CharId;
   name: string;

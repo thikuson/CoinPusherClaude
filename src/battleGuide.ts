@@ -5,8 +5,8 @@
 // 好みが分かれるので、画面の下の「ガイド」ボタン（G キー）で出すかどうかを選べる。初めは出さない
 
 import * as THREE from "three";
-import { COIN_R, PUSHER_TOP, WALL_Z } from "./battleConfig";
-import { bs, isHuman } from "./battleState";
+import { COIN_R, LIVE, PUSHER_TOP, WALL_Z } from "./battleConfig";
+import { bs, controller, isHuman, liveTwoNow } from "./battleState";
 import { chuteExitOf, scene } from "./battleBoard";
 import { aimLauncher } from "./battleInput";
 import { guideEnabled } from "./battleHud";
@@ -68,7 +68,9 @@ let flow = 0; // 点を流す量
 
 /** ガイドを出す場面か（ガイドを出す設定にしていて、人の番で、コインを入れている間。KO の演出中は出さない） */
 function guideWanted(): boolean {
-  return guideEnabled() && bs.phase === "turn" && isHuman(bs.owner) && !bs.paused && bs.koBlend <= 0.05;
+  // 同時モードでは、試合中はいつも出す。ガイドは 1 組しかなく、人が 2 人の試合では片方の人の分しか出せないので、出さない
+  const playing = LIVE ? bs.phase === "live" && isHuman(controller()) && !liveTwoNow() : bs.phase === "turn" && isHuman(bs.owner);
+  return guideEnabled() && playing && !bs.paused && bs.koBlend <= 0.05;
 }
 
 /** 毎フレーム、ガイドの位置と濃さを、いまの投入機の向きに合わせる */

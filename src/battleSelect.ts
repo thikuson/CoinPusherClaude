@@ -1,8 +1,8 @@
 // バトルモードのキャラクター選択の画面
 
 import { playReelStop, unlockAudio } from "./sound";
-import { CHARS, CHAR_IDS, type CharId, makePortrait } from "./battleChars";
-import { DEMO, DOUBLES, HUMANS, LINEUP, PLAYERS } from "./battleConfig";
+import { CHARS, CHAR_IDS, type CharId, makePortrait, skillDesc } from "./battleChars";
+import { DEMO, DOUBLES, HUMANS, LINEUP, LIVE, PLAYERS } from "./battleConfig";
 import { bs, lineupLabel, slotsOf } from "./battleState";
 import { createTournament, showBracket } from "./battleTournament";
 
@@ -12,6 +12,7 @@ import { createTournament, showBracket } from "./battleTournament";
 /** バトルモードの URL（picks は選んだキャラ（PICK_ORDER の順）。空ならキャラ選択から） */
 export function battleUrl(picks: CharId[]): string {
   let url = `${location.pathname}?battle&vs=${LINEUP}`;
+  if (LIVE) url += "&rule=live";
   if (DEMO) url += "&demo";
   if (picks.length > 0) url += `&chars=${picks.join(",")}`;
   return url;
@@ -79,7 +80,7 @@ export function showCharSelect(picks: CharId[] = []): void {
       `<div title="防御">${stat("🛡", c.def, 1.25)}</div>` +
       `<div title="回避">${stat("💨", c.eva, 0.18)}</div>` +
       `<div title="素早さ">${stat("⚡", c.spd, 1.35)}</div>` +
-      `<div class="skillBox"><div class="sname">${c.skill.name}<span>SP ${c.skill.cost}</span></div><div class="sdesc">${c.skill.desc}</div></div>` +
+      `<div class="skillBox"><div class="sname">${c.skill.name}<span>SP ${c.skill.cost}</span></div><div class="sdesc">${skillDesc(c.skill, LIVE)}</div></div>` +
       `</button>`
     );
   }).join("");

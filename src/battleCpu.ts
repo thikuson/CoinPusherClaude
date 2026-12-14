@@ -10,10 +10,11 @@
 //      押し出しを増やすスキルは、相手のガードが薄い番に使う。終盤は、勝っていれば守り、負けていれば攻める
 
 import * as THREE from "three";
-import { FRONT_Z, MAX_TURNS, SIDE_GAP_W, SIM, SIM_CPU_LEVELS, TABLE_HALF_W } from "./battleConfig";
-import { aliveOf, bs, isHuman, membersOf, otherTeam, teamOf, turnNumber } from "./battleState";
-import { bonusItems, coins } from "./battleBoard";
+import { FRONT_Z, LIVE, LIVE_TIME, MAX_TURNS, SIDE_GAP_W, SIM, SIM_CPU_LEVELS, TABLE_HALF_W } from "./battleConfig";
+import { alive, aliveOf, bs, isHuman, membersOf, otherTeam, teamOf, turnNumber } from "./battleState";
+import { bonusItems, coins, teamOfCoin } from "./battleBoard";
 import { canUseSkill, finishInput, requestDrop, useSkill } from "./battleTurn";
+import { canLiveDrop } from "./battleLive";
 import { tour } from "./battleTournament";
 
 // ---------------------------------------------------------------
@@ -163,6 +164,10 @@ function cpuAim(side: number): number {
 }
 
 export function updateCpu(dt: number): void {
+  if (LIVE) {
+    updateCpuLive(dt);
+    return;
+  }
   // 人の番でなければ、CPU が動かす（自動対戦とデモでは、人の番も CPU が動かす）
   if (bs.phase !== "turn" || bs.owner < 0 || isHuman(bs.owner)) return;
   // ダブルスで 1 人目が倒れた演出の間は、手を止めて待つ
@@ -187,5 +192,113 @@ export function updateCpu(dt: number): void {
     cpuTimer = 0.55 + Math.random() * 0.45;
   } else if (!l.busy) {
     finishInput(bs.fighters[me].hand - l.pending <= 0 ? "empty" : "end");
+  }
+}
+
+// ---------------------------------------------------------------
+// 同時モードの CPU：投入枠がたまったら、狙いを付けて投入する（番を待たずに、相手と同時に動く）
+//   0：たいていは自分の側のどこかを狙う（3 回に 1 回ほどは、台のどこへでもでたらめ）。枠があれば入れる。スキルは使えるときにだいたい使う
+//   1：自分の側（台の半分）を狙う。枠を 1 枚残してガードにする。スキルは使えるときに必ず使う
+//   2：自分の側で、手前の縁に自分の色のコインやメダルが多く集まっている所を狙う（相手の色のコインが多い所は避ける）。
+//      枠を 2 枚残してガードにする（相手の HP が少なければ、全部入れて攻める）
+// ---------------------------------------------------------------
+const liveTimer = [0, 0, 0, 0];
+const liveLevel = [0, 0, 0, 0];
+const liveAimed = [false, false, false, false]; // 次の 1 枚へ向けて、投入機を回し始めたか
+
+/** 同時モードの試合の始めに、CPU の強さと最初の待ち時間を決める */
+export function cpuLiveBegin(): void {
+  for (const f of bs.fighters) {
+    liveLevel[f.idx] = cpuLevelOf(f.idx);
+    liveTimer[f.idx] = 0.8 + Math.random() * 0.6;
+  }
+}
+
+/** 同時モードで、自分の側の手前の縁に、自分の得になるものが集まっている左右の位置を探す（強さ 2 の狙い） */
+function bestPushXLive(team: 0 | 1): number {
+  const z0 = 0.4;
+  const weight = (y: number, z: number) => (y < 0.6 && z > z0 && z < FRONT_Z ? ((z - z0) / (FRONT_Z - z0)) ** 2 : 0);
+  const pts: { x: number; w: number }[] = [];
+  for (const c of coins) {
+    const p = c.translation();
+    const w = weight(p.y, p.z);
+    // 自分の色のコインは得、相手の色のコインは損（押し出すと相手の攻撃になる）
+    if (w > 0) pts.push({ x: p.x, w: teamOfCoin(c) === team ? w : -w * 0.8 });
+  }
+  for (const b of bonusItems) {
+    if (!b.body) continue;
+    const p = b.body.translation();
+    const w = weight(p.y, p.z);
+    if (w > 0) pts.push({ x: p.x, w: w * 4 });
+  }
+  const s = team === 0 ? -1 : 1;
+  let best = s * SAFE_X * 0.5;
+  let bestScore = -Infinity;
+  for (let a = 0.2; a <= SAFE_X + 1e-6; a += 0.4) {
+    const x = s * a;
+    const score = pts.reduce((sum, p) => sum + (Math.abs(p.x - x) < 0.9 ? p.w : 0), 0);
+    if (score > bestScore) {
+      bestScore = score;
+      best = x;
+    }
+  }
+  return best;
+}
+
+/** 同時モードの CPU の、次の 1 枚へ向けた投入機の向き */
+function cpuAimLive(me: number, level: number): number {
+  const team = teamOf(me);
+  const s = team === 0 ? -1 : 1;
+  // 強さ 0：たいていは自分の側のどこか（でたらめ）。3 回に 1 回ほどは、台のどこへでもでたらめに転がす
+  if (level === 0) {
+    if (Math.random() < 0.35) return THREE.MathUtils.degToRad(18 + Math.random() * 50);
+    return aimForX(team, s * Math.random() * SAFE_X);
+  }
+  const x = level === 1 ? s * (0.3 + Math.random() * (SAFE_X - 0.3)) : bestPushXLive(team) + (Math.random() - 0.5) * 0.6;
+  return aimForX(team, THREE.MathUtils.clamp(x, -SAFE_X, SAFE_X));
+}
+
+/** 同時モードの CPU が、スキルを使うか */
+function cpuUseSkillLive(me: number, level: number): boolean {
+  if (!canUseSkill(me)) return false;
+  const f = bs.fighters[me];
+  const e = f.char.skill.effect;
+  // 投入枠を増やすスキルは、枠が減っているときに使う
+  if ((e === "maxDrops10" || e === "hasteSelf") && f.hand > f.char.maxDrops / 2) return false;
+  if (level >= 1 || Math.random() < 0.5) {
+    useSkill(me);
+    return true;
+  }
+  return false;
+}
+
+function updateCpuLive(dt: number): void {
+  if (bs.phase !== "live" || bs.koHold > 0 || bs.liveTime >= LIVE_TIME) return;
+  for (const f of bs.fighters) {
+    const me = f.idx;
+    if (isHuman(me) || !alive(me)) continue;
+    liveTimer[me] -= dt;
+    if (liveTimer[me] > 0) continue;
+    const level = liveLevel[me];
+    if (cpuUseSkillLive(me, level)) {
+      liveTimer[me] = 0.8;
+      continue;
+    }
+    // 枠をいくつ残してガードにするか（相手の HP が少なければ、残さずに攻める）
+    const foe = aliveOf(otherTeam(f.team))[0];
+    const finishing = foe !== undefined && bs.fighters[foe].hp <= bs.fighters[foe].char.maxHp * 0.15;
+    const reserve = finishing ? 0 : level;
+    if (f.hand > reserve && canLiveDrop(me)) {
+      // まず投入機を狙う向きへ回し、回りきるのを待ってから投入する
+      if (!liveAimed[me]) {
+        liveAimed[me] = true;
+        bs.launchers[f.team].setAim(cpuAimLive(me, level));
+        liveTimer[me] = 0.3;
+        continue;
+      }
+      liveAimed[me] = false;
+      requestDrop(me);
+      liveTimer[me] = 0.3 + Math.random() * 0.4;
+    } else liveTimer[me] = 0.2;
   }
 }
