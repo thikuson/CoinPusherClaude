@@ -524,6 +524,13 @@ body:has(#loading) #hud {
   display: flex;
 }
 
+/* バトルモードでは、コンボ（#bigHit）・ターンの結果（#turnResult）・TURN の帯（#bBanner）などが
+   一時停止の幕より手前に出て、「再開するには〜」の文字を隠してしまうので、幕をそれらより手前に出す。
+   一時停止・音などのボタン（#bControls）は、さらに手前に出して押せるようにしておく */
+body:has(#bControls) #pauseOverlay {
+  z-index: 8;
+}
+
 #pauseOverlay .label {
   font-size: 80px;
   font-weight: 900;
@@ -1446,7 +1453,7 @@ body.battleMode #toast {
 }
 
 /* 一時停止・音・メニューへ（画面のいちばん下の真ん中）。
-   一時停止の幕（#pauseOverlay、z-index 5）より手前に出し、一時停止中でも「再開」を押せるようにする */
+   一時停止の幕（#pauseOverlay、バトルモードでは z-index 8）より手前に出し、一時停止中でも「再開」を押せるようにする */
 #bControls {
   position: fixed;
   left: 50%;
@@ -1455,7 +1462,7 @@ body.battleMode #toast {
   display: flex;
   gap: 6px;
   pointer-events: auto;
-  z-index: 8;
+  z-index: 9;
 }
 
 #bControls button {
