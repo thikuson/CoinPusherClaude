@@ -2,7 +2,6 @@
 
 import { setAudioPaused, setSoundSettings, unlockAudio } from "./sound";
 import { PAYOUTS, SYMBOL_NAMES } from "./slot";
-import { createFullscreenButton } from "./fullscreen";
 import { createTouchPad, usesTouchPad } from "./touchPad";
 import { CLEAR_LEVEL, DEMO_MODE, SPECIAL_UNLOCK_SEVENS } from "./freeConfig";
 import { slot } from "./freeBoard";
@@ -268,9 +267,6 @@ const pauseMenuBtn = document.createElement("button");
 pauseMenuBtn.className = "toMenu";
 pauseMenuBtn.textContent = "メニューへ";
 pauseOverlay.appendChild(pauseMenuBtn);
-// スマホ・タブレットでは、一時停止の画面に全画面の切り替えボタンも置く
-const pauseFsBtn = createFullscreenButton();
-if (pauseFsBtn) pauseOverlay.appendChild(pauseFsBtn);
 pauseMenuBtn.addEventListener("click", () => {
   unlockAudio();
   confirmToMenu();

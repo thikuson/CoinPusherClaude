@@ -3,7 +3,6 @@
 import * as THREE from "three";
 import { playFanfare, playReelStop, playTurn, setAudioPaused, setSoundSettings, unlockAudio } from "./sound";
 import { type CharDef, getSprite, makePortrait } from "./battleChars";
-import { createFullscreenButton } from "./fullscreen";
 import { usesTouchPad } from "./touchPad";
 import { DEBUG, DEMO, DOUBLES, FRONT_Z, HUMANS, MAX_TURNS, SCREEN_H, SCREEN_W, SCREEN_Y, SIM, SP_MAX, TABLE_HALF_W, TURN_TIME, WALL_Z, dropMultiplier } from "./battleConfig";
 import { type TeamNo, alive, atkMul, bs, chosenTarget, controller, isHuman, membersOf, selectedTarget, teamOf, turnHolder, turnNumber, whoLabel } from "./battleState";
@@ -456,9 +455,6 @@ controlsEl.appendChild(menuBtn);
 menuBtn.addEventListener("click", () => {
   location.href = location.pathname;
 });
-// スマホ・タブレットでは、全画面の切り替えボタンも並べる
-const fsBtn = createFullscreenButton();
-if (fsBtn) controlsEl.appendChild(fsBtn);
 
 /** 上の段：左右のキャラの枠（HP・手持ち・SP）と、真ん中のターン数・時計 */
 export function buildTop(): void {
