@@ -665,6 +665,28 @@ body.titleMode #fever {
   opacity: 0.85;
 }
 
+/* タイトル画面の作者の表記（画面の右下に小さく出す） */
+#title .credit {
+  position: absolute;
+  right: 12px;
+  bottom: 8px;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.55);
+  text-decoration: none;
+}
+
+/* 横向きのスマホなど高さが足りない画面では、隅に重ねるとバトルモードのボタンにかぶるので、メニューの下に並べる */
+@media (max-height: 500px) {
+  #title .credit {
+    position: static;
+  }
+}
+
+#title .credit:hover {
+  color: rgba(255, 255, 255, 0.9);
+  text-decoration: underline;
+}
+
 /* メニューのモードの枠（フリーモード・バトルモード） */
 #title .modes {
   display: flex;

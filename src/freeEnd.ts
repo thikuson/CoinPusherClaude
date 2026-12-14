@@ -245,7 +245,9 @@ export function showTitle(): void {
     row(4, [], ["12-34"]) +
     `</div>` +
     `</section>` +
-    `</div>`;
+    `</div>` +
+    // 作者の表記。ソースコードの置き場所（GitHub）へのリンクも兼ねる
+    `<a class="credit" href="https://github.com/thikuson/CoinPusherClaude" target="_blank" rel="noopener">© 2026 thikuson</a>`;
   document.body.appendChild(title);
   // バトルモードは台の作りが違うので、URL に ?battle と組み合わせ（&vs=左-右）を付けて読み込み直す（entry.ts で振り分ける）
   title.querySelectorAll<HTMLButtonElement>(".lineup").forEach((btn) => {

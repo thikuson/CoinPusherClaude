@@ -6,6 +6,10 @@
 
 https://thikuson.github.io/CoinPusherClaude/
 
+## 作者
+
+thikuson が作りました。バトルモードのルールは、作者が考えたものです。
+
 ## 使っている技術
 
 - TypeScript
