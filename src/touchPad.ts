@@ -29,6 +29,11 @@ export interface TouchPadOptions {
   drop: () => void;
   /** ボタンを押したときに、いつも行うこと（音を鳴らせるようにするなど） */
   onPress?: () => void;
+  /**
+   * 向きを決めるスライダー（バトルモードだけ）。帯の上で指を左右に動かすと、指の位置（0：左端〜1：右端）を渡す。
+   * 指を離しても投入はしない。スライダーを見せるか（↑・↓ の代わりにするか）は style.css で決める
+   */
+  slide?: (pos: number) => void;
 }
 
 /** 操作ボタンを作って画面に置く。返り値はボタンの外側の枠 */
@@ -41,6 +46,7 @@ export function createTouchPad(opts: TouchPadOptions): HTMLElement {
     `<button class="turn down" aria-label="手前へ向ける">↓</button>` +
     `<button class="drop">投入</button>`;
   document.body.appendChild(el);
+  if (opts.slide) addSlider(el, opts);
 
   // ↑ / ↓：押している間はキーボードの矢印キーを押しているのと同じ扱いにする
   const hold = (btn: HTMLElement, code: string, dir: 1 | -1) => {
@@ -80,4 +86,48 @@ export function createTouchPad(opts: TouchPadOptions): HTMLElement {
   // 長押しで出るメニュー（文字の選択など）を出さない
   el.addEventListener("contextmenu", (ev) => ev.preventDefault());
   return el;
+}
+
+/**
+ * 向きを決めるスライダーを、操作ボタンの枠の先頭に足す。
+ * 帯に触れた瞬間にその位置へ向け、離すまでは指の動きについていく（指が帯の外へ出ても、離すまでは続ける）
+ */
+function addSlider(el: HTMLElement, opts: TouchPadOptions): void {
+  const bar = document.createElement("div");
+  bar.className = "aimSlider";
+  bar.innerHTML = `<div class="rail"></div><div class="knob"></div>`;
+  el.prepend(bar);
+  let pointerId = -1;
+  const move = (ev: PointerEvent) => {
+    const r = bar.getBoundingClientRect();
+    // 端まで指を寄せなくても端に届くよう、左右に少し余白をとった内側で 0〜1 に直す
+    const pad = 14;
+    const pos = (ev.clientX - r.left - pad) / Math.max(1, r.width - pad * 2);
+    opts.slide!(Math.max(0, Math.min(1, pos)));
+  };
+  const release = () => {
+    pointerId = -1;
+    bar.classList.remove("held");
+  };
+  bar.addEventListener("pointerdown", (ev) => {
+    ev.preventDefault();
+    opts.onPress?.();
+    if (!opts.enabled()) return;
+    pointerId = ev.pointerId;
+    bar.classList.add("held");
+    try {
+      bar.setPointerCapture(ev.pointerId);
+    } catch {
+      // つかめなくても、帯の上で動かしている間は使える
+    }
+    move(ev);
+  });
+  bar.addEventListener("pointermove", (ev) => {
+    if (ev.pointerId !== pointerId) return;
+    if (!opts.enabled()) return release();
+    move(ev);
+  });
+  bar.addEventListener("pointerup", release);
+  bar.addEventListener("pointercancel", release);
+  bar.addEventListener("lostpointercapture", release);
 }

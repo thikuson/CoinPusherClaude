@@ -477,8 +477,8 @@ export const skillMedalQueue: BonusId[] = [];
 // 壁ぎわの根元を軸に、12 度（ほぼ真横）から 72 度（奥向き）まで向きを変えられる
 // ---------------------------------------------------------------
 export const LAUNCHER_PIVOT_Z = -1.6;
-const MIN_AIM = THREE.MathUtils.degToRad(12);
-const MAX_AIM = THREE.MathUtils.degToRad(72);
+export const MIN_AIM = THREE.MathUtils.degToRad(12);
+export const MAX_AIM = THREE.MathUtils.degToRad(72);
 export const AIM_KEY_SPEED = THREE.MathUtils.degToRad(60);
 export const AIM_NUDGE = THREE.MathUtils.degToRad(3);
 const AIM_TURN_SPEED = THREE.MathUtils.degToRad(120);

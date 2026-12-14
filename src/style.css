@@ -922,6 +922,55 @@ body.paused *::after {
   display: none !important;
 }
 
+/* 向きを決めるスライダー（バトルモードのスマホだけ。style.css のバトルモードのスマホの配置で出す） */
+#touchPad .aimSlider {
+  display: none;
+  position: relative;
+  flex: 1;
+  border-radius: 12px;
+  border: 2px solid #c0c0d0;
+  background: linear-gradient(#3a3a50, #24243a);
+  touch-action: none;
+}
+
+#touchPad .aimSlider .rail {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  top: 50%;
+  height: 6px;
+  margin-top: -3px;
+  border-radius: 3px;
+  background: linear-gradient(90deg, #6a6a88, #9a9ab8, #6a6a88);
+}
+
+#touchPad .aimSlider .knob {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 26px;
+  height: 36px;
+  margin: -18px 0 0 -13px;
+  border-radius: 8px;
+  border: 2px solid #fff;
+  background: linear-gradient(#ffe08a, #f0b030);
+  box-shadow: 0 0 8px rgba(255, 200, 80, 0.6);
+  pointer-events: none;
+}
+
+#touchPad.team1 .aimSlider .knob {
+  background: linear-gradient(#b0ecff, #3a9ae8);
+  box-shadow: 0 0 8px rgba(60, 170, 255, 0.6);
+}
+
+#touchPad .aimSlider.held {
+  border-color: #ffffff;
+}
+
+#touchPad.idle .aimSlider {
+  opacity: 0.45;
+}
+
 /* 左上の「手持ち」の枠：投入できる（1 枚以上ある）ときは黄色、0 枚のときは灰色 */
 #hud .item.ready {
   background: linear-gradient(rgba(240, 176, 48, 0.92), rgba(176, 96, 16, 0.92));
@@ -3707,8 +3756,15 @@ body.battleMode #touchPad .turn {
     transform: none;
     flex-direction: row;
   }
+  /* スマホでは、↑・↓ の代わりに向きを決めるスライダーを出す（指を左右に動かすと、その位置へ向く） */
   body.battleMode #touchPad .turn {
-    flex: 0 0 72px;
+    display: none;
+  }
+  body.battleMode #touchPad .aimSlider {
+    display: block;
+  }
+  body.battleMode #touchPad .drop {
+    flex: 0 0 96px;
   }
   #bOrder {
     bottom: 178px;

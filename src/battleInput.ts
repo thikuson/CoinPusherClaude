@@ -5,7 +5,7 @@ import { unlockAudio } from "./sound";
 import { acceptsBoardPointer, createTouchPad } from "./touchPad";
 import { DEBUG, DEMO, HUMANS, PUSHER_TOP, SP_MAX } from "./battleConfig";
 import { alive, bs, controller, isHuman, teamOf, whoLabel } from "./battleState";
-import { AIM_KEY_SPEED, AIM_NUDGE, type Launcher, camera, renderer } from "./battleBoard";
+import { AIM_KEY_SPEED, AIM_NUDGE, type Launcher, MAX_AIM, MIN_AIM, camera, renderer } from "./battleBoard";
 import { canEndTurn, finishInput, requestDrop, useSkill } from "./battleTurn";
 import { hideHandoff, setPaused, showToast, toggleFast, toggleSound } from "./battleHud";
 
@@ -158,13 +158,38 @@ const touchPadEl = DEMO
       },
       drop: humanDrop,
       onPress: unlockAudio,
+      slide: (pos) => {
+        const l = aimLauncher();
+        if (l) l.setAim(aimOfSlider(l, pos));
+      },
     });
+
+/**
+ * スライダーの位置（0：左端〜1：右端）を投入機の向きに直す。コインが台に落ちる左右の位置と、
+ * 指の左右の位置がそろうようにする（左の投入機は向きが大きいほど左へ、右の投入機は小さいほど左へ落ちる）
+ */
+function aimOfSlider(l: Launcher, pos: number): number {
+  const t = l.side === 0 ? 1 - pos : pos;
+  return MIN_AIM + t * (MAX_AIM - MIN_AIM);
+}
+/** 投入機の向きを、スライダーの位置（0〜1）に直す（aimOfSlider の逆） */
+function sliderOfAim(l: Launcher, aim: number): number {
+  const t = (aim - MIN_AIM) / (MAX_AIM - MIN_AIM);
+  return l.side === 0 ? 1 - t : t;
+}
 /** 操作ボタンの表示を、いまの段階に合わせる（毎フレーム） */
 export function updateTouchPad(): void {
   if (!touchPadEl) return;
   touchPadEl.classList.toggle("hidden", bs.phase === "select" || bs.phase === "bracket" || bs.phase === "over");
   // 人の番でないときは、押せないことがわかるよう暗くする
   touchPadEl.classList.toggle("idle", !(bs.phase === "turn" && isHuman(bs.owner) && !bs.paused));
+  // スライダーのつまみを、いま操作している人の投入機の向きに合わせる（↑↓ キーや、番の前に向けた分も映す）
+  const knob = touchPadEl.querySelector<HTMLElement>(".aimSlider .knob");
+  const l = aimLauncher() ?? (bs.launchers && bs.owner >= 0 ? bs.launchers[teamOf(bs.owner)] : null);
+  if (knob && l) {
+    const left = `calc(14px + (100% - 28px) * ${sliderOfAim(l, l.targetAim).toFixed(4)})`;
+    if (knob.style.left !== left) knob.style.left = left;
+  }
   // 人が 2 人以上のときは、いま操作している人の番号を「投入」に添え、そのチームの色にする
   if (HUMANS > 1) {
     const c = controller();
