@@ -436,7 +436,7 @@ function drawClock(): void {
   }
 }
 
-// 一時停止・音・メニューへのボタン（画面のいちばん下に並べる。いつも使うものではないので、上の段には置かない）。
+// 一時停止・音・早送り・ガイド・メニューへのボタン（画面のいちばん下に並べる。いつも使うものではないので、上の段には置かない）。
 // 一時停止の幕（#pauseOverlay）より手前に出し、一時停止中でも「再開」を押せるようにする
 const controlsEl = document.createElement("div");
 controlsEl.id = "bControls";
@@ -444,8 +444,23 @@ controlsEl.className = "gameUi";
 document.body.appendChild(controlsEl);
 const pauseBtn = document.createElement("button");
 controlsEl.appendChild(pauseBtn);
+// 音のボタン：押すと、ボタンの並びの上に音の設定の小窓（ON/OFF と音量 0〜10）を開く。
+// ボタンの並びはスマホでは幅がいっぱいなので、音量の −・＋ は並びに入れず、小窓にまとめる
 const soundBtn = document.createElement("button");
+soundBtn.className = "soundBtn";
 controlsEl.appendChild(soundBtn);
+const soundPop = document.createElement("div");
+soundPop.id = "bSoundPop";
+soundPop.innerHTML =
+  `<button class="toggle"></button>` +
+  `<button class="down" title="音量を下げる">−</button>` +
+  `<span class="level"></span>` +
+  `<button class="up" title="音量を上げる">＋</button>`;
+controlsEl.appendChild(soundPop);
+const soundToggleBtn = soundPop.querySelector<HTMLButtonElement>(".toggle")!;
+const volDownBtn = soundPop.querySelector<HTMLButtonElement>(".down")!;
+const volUpBtn = soundPop.querySelector<HTMLButtonElement>(".up")!;
+const volLevelEl = soundPop.querySelector<HTMLSpanElement>(".level")!;
 const fastBtn = document.createElement("button");
 controlsEl.appendChild(fastBtn);
 const guideBtn = document.createElement("button");
@@ -661,7 +676,15 @@ try {
 }
 function applySound(): void {
   setSoundSettings(soundOn, soundLevel);
-  soundBtn.textContent = soundOn ? "🔊 音 ON" : "🔇 音 OFF";
+  soundBtn.textContent = soundOn ? `🔊 音量 ${soundLevel}` : "🔇 音 OFF";
+  soundBtn.classList.toggle("off", !soundOn);
+  soundBtn.title = "音の設定（M キーで音の ON/OFF）";
+  soundToggleBtn.textContent = soundOn ? "🔊 音 ON" : "🔇 音 OFF";
+  soundToggleBtn.classList.toggle("off", !soundOn);
+  volLevelEl.textContent = `音量 ${soundLevel}`;
+  volDownBtn.disabled = soundLevel <= 0;
+  volUpBtn.disabled = soundLevel >= 10;
+  soundPop.classList.toggle("muted", !soundOn);
   try {
     localStorage.setItem(SOUND_KEY, JSON.stringify({ on: soundOn, level: soundLevel }));
   } catch {
@@ -748,7 +771,29 @@ export function toggleSound(): void {
 applySound();
 soundBtn.addEventListener("click", () => {
   unlockAudio();
+  controlsEl.classList.toggle("soundOpen");
+});
+soundToggleBtn.addEventListener("click", () => {
+  unlockAudio();
   toggleSound();
+});
+volDownBtn.addEventListener("click", () => {
+  unlockAudio();
+  soundLevel = Math.max(0, soundLevel - 1);
+  applySound();
+});
+volUpBtn.addEventListener("click", () => {
+  unlockAudio();
+  soundLevel = Math.min(10, soundLevel + 1);
+  // 音量を上げたときは、音が出ている状態にする（フリーモードと同じ）
+  soundOn = true;
+  applySound();
+});
+// 小窓の外を押したら閉じる
+document.addEventListener("pointerdown", (ev) => {
+  const t = ev.target as Node | null;
+  if (controlsEl.classList.contains("soundOpen") && t && !soundPop.contains(t) && !soundBtn.contains(t))
+    controlsEl.classList.remove("soundOpen");
 });
 const pauseOverlay = document.createElement("div");
 pauseOverlay.id = "pauseOverlay";

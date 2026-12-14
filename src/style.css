@@ -1492,6 +1492,59 @@ body.battleMode #toast {
   filter: brightness(1.15);
 }
 
+/* 音のボタン：音を消しているときは赤くする */
+#bControls button.soundBtn.off {
+  border-color: #ff9090;
+  background: linear-gradient(#a03040, #601828);
+}
+
+/* 音の設定の小窓（音のボタンを押すと、ボタンの並びの上に開く） */
+#bSoundPop {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 6px);
+  transform: translateX(-50%);
+  display: none;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.75);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+}
+
+#bControls.soundOpen #bSoundPop {
+  display: flex;
+}
+
+#bSoundPop button {
+  min-width: 34px;
+}
+
+#bControls #bSoundPop button.toggle {
+  width: 84px;
+}
+
+#bSoundPop button:disabled {
+  opacity: 0.35;
+  cursor: default;
+  filter: none;
+}
+
+#bSoundPop .level {
+  width: 52px;
+  color: #fff;
+  font-size: 12px;
+  font-weight: bold;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  white-space: nowrap;
+}
+
+#bSoundPop.muted .level {
+  opacity: 0.45;
+}
+
 /* 早送りと押し間違えないよう、「メニューへ」だけ少し離す */
 #bControls button.menuBtn {
   margin-left: 18px;
