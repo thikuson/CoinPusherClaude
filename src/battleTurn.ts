@@ -135,7 +135,8 @@ function liveOwner(team: number, x: number): number {
 
 /** 同時モードで、受け皿にコインが落ちた：コインの色のチームが攻撃し、SP がたまる（手持ちには戻らない） */
 function onCoinWonLive(p: { x: number; y: number; z: number }, team: number): void {
-  if (bs.phase !== "live") return;
+  // 時間切れのあとに落ちたコインは数えない（判定までの待ちが延び続けないように）
+  if (bs.phase !== "live" || bs.liveTime >= LIVE_TIME) return;
   const att = liveOwner(team, p.x);
   if (!alive(att)) return;
   stats.won[att]++;
@@ -299,7 +300,7 @@ export function launchFallTrails(): void {
 
 /** ボーナス物が受け皿に落ちた：そのターンのキャラに特殊効果 */
 export function onBonusWon(kind: BonusKind, p: { x: number; y: number; z: number }, owner = -1): void {
-  if (LIVE ? bs.phase !== "live" : bs.owner === -1 || bs.phase === "over" || bs.phase === "intro") return;
+  if (LIVE ? bs.phase !== "live" || bs.liveTime >= LIVE_TIME : bs.owner === -1 || bs.phase === "over" || bs.phase === "intro") return;
   // 同時モードでは、台のメダルに持ち主はなく、受け皿の左右どちらの半分に落ちたかで、得をするチームが決まる。
   // スキルで落としたメダル（ウサギ・コアラ）は、どちらの半分に落ちても、スキルを使ったチームの得になる
   // （素早さダウンのメダルなら、受け皿に落とせば相手の回復が遅くなる）

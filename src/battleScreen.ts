@@ -185,7 +185,12 @@ export class BattleScreen {
   private readonly hpLag: number[]; // 少し遅れて減る白いバー（減った量がわかるように）
   private readonly hpTarget: number[];
   private readonly maxHp: number[];
-  private readonly attacks: Attack[] = [];
+  /**
+   * 攻撃の順番待ちの列。交互モードは 1 列（1 発ずつ順に演出する）。
+   * 同時モード（comboSplit）はチームごとに 2 列にして、両チームの攻撃を同時に演出する
+   * （1 列だと、片方のチームの攻撃がまとめて並んだ間は一方的に殴っているように見え、順番待ちも長くなったため）
+   */
+  private readonly lanes: Attack[][] = [[], []];
   private readonly floats: FloatText[] = [];
   private readonly spillCoins: SpillCoin[] = [];
   private readonly impacts: Impact[] = [];
@@ -342,7 +347,22 @@ export class BattleScreen {
 
   /** 演出の途中か（攻撃の順番待ちが残っているか） */
   get busy(): boolean {
-    return this.attacks.length > 0;
+    return this.lanes.some((l) => l.length > 0);
+  }
+
+  /** 攻撃を並べる列（同時モードはチームごと） */
+  private laneOf(attacker: number): Attack[] {
+    return this.lanes[this.comboSplit ? teamOf(attacker) : 0];
+  }
+
+  /** いま動いている攻撃（各列の先頭のうち、中身が決まったもの） */
+  private activeAttacks(): Attack[] {
+    return this.lanes.map((l) => l[0]).filter((a): a is Attack => !!a && !!a.plan);
+  }
+
+  /** その選手がいま出している攻撃（なければ undefined） */
+  private attackBy(i: number): Attack | undefined {
+    return this.activeAttacks().find((a) => a.attacker === i);
   }
 
   /**
@@ -368,7 +388,7 @@ export class BattleScreen {
     if (this.finalKo || this.result >= 0) return;
     // 動きを指定しなければ、体当たり・パンチ・キックを順に織り交ぜる
     const m = motion ?? this.nextMotion(attacker);
-    this.attacks.push({ attacker, motion: m, finisher: false, combo, prepare, plan: null, hold: 0, time: 0, duration: 0, hit: false });
+    this.laneOf(attacker).push({ attacker, motion: m, finisher: false, combo, prepare, plan: null, hold: 0, time: 0, duration: 0, hit: false });
   }
 
   /**
@@ -479,11 +499,11 @@ export class BattleScreen {
     // （試合が続くときは残す。控えている攻撃は、動き始めるときにまだ戦える相手を狙い直す）
     if (final) {
       this.finalKo = true;
-      this.attacks.splice(1);
+      for (const l of this.lanes) l.splice(1);
     }
     // とどめの 1 発は、当たったあとアッパーで突き上げる
-    const a = this.attacks[0];
-    if (a && a.plan && a.plan.target === side) {
+    const a = this.activeAttacks().find((x) => x.plan!.target === side);
+    if (a) {
       a.finisher = true;
       this.impacts.push({ x: this.spot(side).x, y: this.spot(side).feet - 200 * (this.spot(side).scale / BASE_SCALE), big: true, time: 0 });
     }
@@ -536,29 +556,35 @@ export class BattleScreen {
       this.glow[i] = Math.max(0, this.glow[i] - dt);
     }
     // 先頭の攻撃の中身（相手とダメージ）を決める。相手がいなければ取りやめて、次の攻撃へ
-    while (this.attacks.length > 0 && !this.attacks[0].plan) {
-      const head = this.attacks[0];
-      const plan = head.prepare();
-      if (!plan) {
-        this.attacks.shift();
-        continue;
-      }
-      head.plan = plan;
-      if (plan.lethal && !plan.miss) {
-        // とどめの攻撃：カメラがスクリーンへ寄りきるまで構えて待ち、ゆっくり飛び込んでからアッパーで突き上げる
-        // （当たる前からとどめとわかっているので、アッパーの出だしをカメラが寄った状態で見せられる）
-        head.finisher = true;
-        head.motion = "punch";
-        head.hold = FINISHER_HOLD;
-        head.duration = FINISHER_DURATION;
-        this.onFinisher?.(plan.target);
+    for (const lane of this.lanes) {
+      while (lane.length > 0 && !lane[0].plan) {
+        const head = lane[0];
+        const plan = head.prepare();
+        if (!plan) {
+          lane.shift();
+          continue;
+        }
+        head.plan = plan;
+        if (plan.lethal && !plan.miss) {
+          // とどめの攻撃：カメラがスクリーンへ寄りきるまで構えて待ち、ゆっくり飛び込んでからアッパーで突き上げる
+          // （当たる前からとどめとわかっているので、アッパーの出だしをカメラが寄った状態で見せられる）
+          head.finisher = true;
+          head.motion = "punch";
+          head.hold = FINISHER_HOLD;
+          head.duration = FINISHER_DURATION;
+          this.onFinisher?.(plan.target);
+        }
       }
     }
-    // 先頭の攻撃を進める。順番待ちが多いときは速く進めて、ため込みすぎないようにする
-    const a = this.attacks[0];
-    if (a && a.plan) {
+    // 各列の先頭の攻撃を進める。順番待ちが多いときは速く進めて、ため込みすぎないようにする。
+    // とどめの攻撃が動いている間は、ほかの列の攻撃は止めて待つ（とどめの演出を邪魔しない）
+    const finishing = this.activeAttacks().some((x) => x.finisher && !x.hit);
+    for (const lane of this.lanes) {
+      const a = lane[0];
+      if (!a || !a.plan) continue;
+      if (finishing && !(a.finisher && !a.hit)) continue;
       const p = a.plan;
-      if (a.duration === 0) a.duration = Math.max(0.2, 0.55 / (1 + 0.3 * (this.attacks.length - 1)));
+      if (a.duration === 0) a.duration = Math.max(0.2, 0.55 / (1 + 0.3 * (lane.length - 1)));
       if (a.hold > 0) a.hold = Math.max(0, a.hold - realDt);
       // とどめの攻撃は、当たるまで少しゆっくり動かす（当たったあとは KO のスローモーション）
       else a.time += a.finisher && !a.hit && this.slowLeft <= 0 ? realDt * FINISHER_RATE : dt;
@@ -578,7 +604,7 @@ export class BattleScreen {
         }
         p.onImpact();
       }
-      if (a.time >= a.duration) this.attacks.shift();
+      if (a.time >= a.duration) lane.shift();
     }
     for (let i = this.floats.length - 1; i >= 0; i--) {
       const f = this.floats[i];
@@ -754,12 +780,12 @@ export class BattleScreen {
 
     // キャラ：奥のキャラから描く。攻撃しているキャラは、飛び出す動きに合わせて奥行きも相手の方へ移す。
     // ダブルスで後ろのキャラが攻撃するときは、手前のキャラの後ろを通り、当たる瞬間は相手より手前に描く
-    const attacker = this.attacks[0]?.plan ? this.attacks[0].attacker : -1;
+    const attackers = this.activeAttacks().map((x) => x.attacker);
     const order = this.chars.map((_, i) => i).sort((a, b) => {
       const d = this.drawDepth(a) - this.drawDepth(b);
       if (d !== 0) return d;
-      if (a === attacker) return 1;
-      if (b === attacker) return -1;
+      if (attackers.includes(a)) return 1;
+      if (attackers.includes(b)) return -1;
       return 0;
     });
     this.drawWinRays();
@@ -946,7 +972,7 @@ export class BattleScreen {
   /** 重ねて描く順番を決める奥行き（大きいほど手前）。攻撃中のキャラは、相手の奥行きへ近づいていく */
   private drawDepth(i: number): number {
     const spot = this.spot(i);
-    const a = this.attacks[0];
+    const a = this.attackBy(i);
     if (!a || !a.plan || a.attacker !== i || a.duration <= 0 || this.koTime[i] >= 0) return spot.feet;
     const ts = this.spot(a.plan.target);
     const s = Math.sin(Math.PI * Math.min(1, a.time / a.duration));
@@ -964,7 +990,7 @@ export class BattleScreen {
     let y = spot.feet;
     let pose: Pose = "idle";
     // 攻撃中なら相手の方へ飛び出す
-    const a = this.attacks[0];
+    const a = this.attackBy(i);
     let spin = 0; // 吹き飛ぶときの回転
     const ko = this.koTime[i];
     if (ko >= 0) {
@@ -989,7 +1015,9 @@ export class BattleScreen {
       const ts = this.spot(a.plan.target);
       const dx = ts.x - spot.x;
       const stop = STOP_DIST * ((spot.scale + ts.scale) / 2 / BASE_SCALE);
-      const reach = Math.abs(dx) > stop ? (Math.abs(dx) - stop) / Math.abs(dx) : 0;
+      let reach = Math.abs(dx) > stop ? (Math.abs(dx) - stop) / Math.abs(dx) : 0;
+      // 相手も同時にこちらへ飛び出しているときは（同時モードの殴り合い）、半分だけ出て、真ん中でぶつかり合う
+      if (this.attackBy(a.plan.target)?.plan?.target === i) reach *= 0.5;
       const lx = dx * reach;
       const ly = (ts.feet - spot.feet) * reach;
       const p = Math.min(1, a.time / a.duration);

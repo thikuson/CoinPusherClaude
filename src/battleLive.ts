@@ -19,7 +19,10 @@ import { fallQueue, judgeByHp } from "./battleTurn";
 import { hideBanner, showToast } from "./battleHud";
 import { cpuLiveBegin } from "./battleCpu";
 
-const END_WAIT_MAX = 4; // 時間切れのあと、飛んでいる攻撃が届くのを待つ最長の秒数
+// 時間切れのあと、飛んでいる攻撃と、順番待ちの攻撃がすべて届くのを待つ最長の秒数。
+// 以前は 4 秒で、殴り合いで攻撃がたまっていると、数十発が当たらないまま判定されていた。
+// いまは時間切れのあとに落ちたコインを数えず、待ちは必ず終わるので、念のための上限だけにしている
+const END_WAIT_MAX = 60;
 
 /** 同時モードの試合を始める（試合開始の演出が終わったとき） */
 export function startLive(): void {
@@ -29,7 +32,18 @@ export function startLive(): void {
   bs.screen.owner = -1;
   bs.screen.message = "";
   hideBanner();
-  // 前に出る選手：シングルスはそのまま。ダブルスは、チームの中で素早さの高い方（同じなら 1 人目）
+  const firstHuman = bs.fighters.findIndex((f) => isHuman(f.idx));
+  bs.lastHuman = firstHuman;
+  updateLastHuman();
+  cpuLiveBegin();
+  showToast(`前半戦：${powerText()}`);
+}
+
+/**
+ * 前に出る選手を決めて、その位置に立たせる（試合の画面を作った直後。VS の演出の間から、その並びで見せる）。
+ * シングルスはそのまま。ダブルスは、チームの中で素早さの高い方（同じなら 1 人目）
+ */
+export function placeLiveFront(): void {
   bs.swapLeft = [0, 0];
   bs.swapCd = [0, 0];
   for (const team of [0, 1] as TeamNo[]) {
@@ -38,11 +52,6 @@ export function startLive(): void {
     bs.liveFront[team] = front;
     if (DOUBLES) bs.screen.setFront(team, front >= 2, true);
   }
-  const firstHuman = bs.fighters.findIndex((f) => isHuman(f.idx));
-  bs.lastHuman = firstHuman;
-  updateLastHuman();
-  cpuLiveBegin();
-  showToast(`前半戦：${powerText()}`);
 }
 
 /** 攻撃力と防御力の差が、いまどれだけ効くかの説明 */
@@ -166,7 +175,7 @@ export function updateLive(dt: number): void {
     // ガード：残っている投入枠の割合に比例する（投入を控えるほど守りが固く、そのぶん攻める機会は減る）
     f.guard = LIVE_GUARD_MAX * Math.min(1, f.hand / cap);
   }
-  // 時間切れ：投入をやめ、飛んでいる攻撃が届いてから HP で判定する
+  // 時間切れ：投入をやめ、飛んでいる攻撃と順番待ちの攻撃がすべて届いてから HP で判定する
   if (bs.liveTime >= LIVE_TIME) {
     const settled = bs.pendingHits === 0 && !bs.screen.busy && fallQueue.length === 0;
     if (settled || bs.liveTime >= LIVE_TIME + END_WAIT_MAX) judgeByHp();

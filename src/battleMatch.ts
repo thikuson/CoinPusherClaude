@@ -12,6 +12,7 @@ import { KO_CAM_TIME, KO_CAM_TIME_SUB, buildBottom, buildOrderBar, buildTop, dia
 import { type Entry, advanceTournament, demoCountdown, entryName, matchEntrants, roundName, roundWinners, showBracket, tour } from "./battleTournament";
 import { DEMO_RESULT_WAIT } from "./battleCeremony";
 import { simRecord } from "./battleSim";
+import { placeLiveFront } from "./battleLive";
 
 // ---------------------------------------------------------------
 // 勝負の終わり
@@ -292,6 +293,8 @@ export function startMatch(cpu: Entry, me: Entry): void {
   bs.screen.maxTurn = MAX_TURNS;
   // 同時モードでは、両チームのコンボが同時に続くので、コンボの数をチームごとに、それぞれのキャラの頭の上に出す
   bs.screen.comboSplit = LIVE;
+  // 同時モード：前に出る選手を、試合開始の演出の前から立たせておく
+  if (LIVE) placeLiveFront();
   // とどめの攻撃が動き出す瞬間に、カメラをスクリーンへ寄せ始める（アッパーの出だしから寄った状態で見せる）
   bs.screen.onFirework = () => playFirework();
   bs.screen.onFinisher = (target) => {
