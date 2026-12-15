@@ -33,6 +33,7 @@ function stepSkillMedals(): void {
   skillMedalTeams.shift();
   const item = new BonusItem(kind, pos);
   item.temp = true;
+  item.setOwner(team);
   bonusItems.push(item);
   skillMedalTimer = SKILL_MEDAL_GAP;
 }
@@ -52,7 +53,7 @@ function stepBonusItems(): void {
       const p = item.body.translation();
       const overEdge = p.z > FRONT_Z + 0.05 && p.y < -0.25;
       if (p.y < -1.8 || overEdge) {
-        if ((overEdge || p.z > FRONT_Z - 0.5) && !bs.warmingUp) onBonusWon(item.kind, p);
+        if ((overEdge || p.z > FRONT_Z - 0.5) && !bs.warmingUp) onBonusWon(item.kind, p, item.owner);
         world.removeRigidBody(item.body);
         item.body = null;
         item.mesh.visible = false;

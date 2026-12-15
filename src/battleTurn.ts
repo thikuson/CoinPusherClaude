@@ -4,9 +4,9 @@ import * as THREE from "three";
 import RAPIER from "@dimforge/rapier3d-simd-compat";
 import { playDodge, playFanfare, playHeal, playHit, playJackpot, playKo, playMiss, playReach, playReelStop, playSkill, playTurn, playWin } from "./sound";
 import { GainTrails, type ScreenPoint } from "./gainTrails";
-import { BIG_HIT_EVERY, BIG_HIT_FROM, COMBO_BONUS_COINS, COMBO_BONUS_EVERY, COMBO_WINDOW, DEMO, DOUBLES, LIVE, LIVE_AWAY_RATE, LIVE_TIME, LIVE_SKILL_COOLDOWN, LIVE_SPEED_TIME, GOLD_TURNS, GOLD_TURN_COINS, GUARD_BASE_DROPS, GUARD_PER_SLOT, HUMANS, MAX_TURNS, PAYOUT_HALF_W, PUSHER_FRONT_MAX, PUSHER_FRONT_MIN, PUSHER_PERIOD, QUIET_TIME, QUIET_TIME_EMPTY, RETURN_RATE, RUSH_COINS, RUSH_COMBO, RUSH_TIME, SCREEN_H, SCREEN_W, SCREEN_Y, SETTLE_MAX, SETTLE_MAX_EMPTY, SETTLE_SPEED, SIDE_GAP_W, SIM, SPILL_DAMAGE, SPILL_MAX_PER_TURN, SP_PER_COIN, TABLE_HALF_W, TURN_TIME, WALL_Z } from "./battleConfig";
+import { BIG_HIT_EVERY, BIG_HIT_FROM, COMBO_BONUS_COINS, COMBO_BONUS_EVERY, COMBO_WINDOW, DEMO, DOUBLES, LIVE, LIVE_AWAY_RATE, LIVE_COMBO_BONUS_COINS, LIVE_GOLD_AT, LIVE_HASTE_SELF_TIME, LIVE_MEDAL_SPEED_TIME, LIVE_PANDA_ADD, LIVE_RUSH_COINS, LIVE_SLIP_TIME, LIVE_SPILL_DAMAGE, LIVE_TANUKI_COINS, LIVE_TIME, LIVE_SKILL_COOLDOWN, LIVE_SPEED_TIME, GOLD_TURNS, GOLD_TURN_COINS, GUARD_BASE_DROPS, GUARD_PER_SLOT, HUMANS, MAX_TURNS, PAYOUT_HALF_W, PUSHER_FRONT_MAX, PUSHER_FRONT_MIN, PUSHER_PERIOD, QUIET_TIME, QUIET_TIME_EMPTY, RETURN_RATE, RUSH_COINS, RUSH_COMBO, RUSH_TIME, SCREEN_H, SCREEN_W, SCREEN_Y, SETTLE_MAX, SETTLE_MAX_EMPTY, SETTLE_SPEED, SIDE_GAP_W, SIM, SPILL_DAMAGE, SPILL_MAX_PER_TURN, SP_PER_COIN, TABLE_HALF_W, TURN_TIME, WALL_Z } from "./battleConfig";
 import { PINCH_ATK, type TeamNo, addSp, alive, aliveOf, bs, controller, forgetTarget, heal, humansOf, inPinch, isHuman, membersOf, mods, otherTeam, pickTarget, rollDamage, spillQueue, stats, teamOf, turnNumber, wonCoins } from "./battleState";
-import { type BonusKind, MAX_PENDING, SLIP_COIN_FRICTION, camera, coins, setCoinSlippery, skillMedalQueue, skillMedalTeams, slipCoin, slipColliders, slipFrictions, tableMat } from "./battleBoard";
+import { type BonusKind, MAX_PENDING, SLIP_COIN_FRICTION, camera, coins, setCoinSlippery, setSideLid, skillMedalQueue, skillMedalTeams, slipCoin, slipColliders, slipFrictions, tableMat } from "./battleBoard";
 import { BAND_SRC_BOTTOM, type EndReason, KO_AFTERGLOW, KO_CAM_TIME, KO_CAM_TIME_SUB, TURN_RESULT_TIME, bandRect, hideBanner, hideTurnResult, popPanel, showBanner, showBigHit, showBonusToast, showEndNotice, showHandoff, showToast, showTurnResult } from "./battleHud";
 import { cpuBegin } from "./battleCpu";
 import { liveDrop, startLive, updateLive } from "./battleLive";
@@ -20,10 +20,11 @@ export function applyDamage(side: number, n: number): void {
     // 同時モード：攻撃したのは相手のチーム（シングルスなので 1 人）。与えたダメージの合計が区切りを越えるごとに、コインが飛び散る
     const att = membersOf(otherTeam(f.team))[0];
     const A = bs.fighters[att];
-    const before = Math.floor(A.dmgDealt / SPILL_DAMAGE);
+    const before = Math.floor(A.dmgDealt / LIVE_SPILL_DAMAGE);
     A.dmgDealt += Math.min(n, f.hp);
     stats.dmg[att] += Math.min(n, f.hp);
-    const spill = Math.floor(A.dmgDealt / SPILL_DAMAGE) - before;
+    if (bs.liveTime < LIVE_GOLD_AT[0]) stats.dmgEarly[att] += Math.min(n, f.hp);
+    const spill = Math.floor(A.dmgDealt / LIVE_SPILL_DAMAGE) - before;
     if (spill > 0) spillFrom(side, spill);
   } else if (bs.owner >= 0 && f.team !== teamOf(bs.owner)) {
     const before = Math.floor(bs.turnDamage / SPILL_DAMAGE);
@@ -149,12 +150,16 @@ function onCoinWonLive(p: { x: number; y: number; z: number }, team: number): vo
  */
 let sideNoticeAt = -1;
 export function onSideLost(p: { x: number; z: number }, team: number = -1): void {
+  let gift = true; // 相手の台にコインが 1 枚降るか（文字の「相手に +1」を出すか）
   if (LIVE) {
     // 同時モード：落としたチームの損になり、相手の側へ、相手の色のコインがすぐに 1 枚降る
     if (bs.phase !== "live") return;
     const who = liveOwner(team, p.x);
     stats.side[who]++;
-    bs.payoutTeam[otherTeam(teamOf(who))]++;
+    // ペンギンのスキルで滑りやすくなっている間は、自分のコインがサイドに落ちても、相手の台には降らない
+    // （滑らせたコインがサイドへ多く落ち、相手の得ばかりになって弱すぎたため）
+    gift = !(slipCoin.team >= 0 && slipCoin.team === teamOf(who) && team === slipCoin.team);
+    if (gift) bs.payoutTeam[otherTeam(teamOf(who))]++;
   } else {
     if (bs.owner === -1 || bs.phase === "over" || bs.phase === "intro") return;
     stats.side[bs.owner]++;
@@ -165,15 +170,15 @@ export function onSideLost(p: { x: number; z: number }, team: number = -1): void
   sideNoticeAt = performance.now();
   // 落ちた穴の上に「サイド落ち」と出す
   const hx = Math.sign(p.x) * (TABLE_HALF_W - SIDE_GAP_W / 2);
-  showSideNotice(toScreen(hx, 0.15, p.z));
+  showSideNotice(toScreen(hx, 0.15, p.z), gift);
   playMiss();
 }
 
 /** 台の上の、サイドの穴の上に浮かべる文字 */
-function showSideNotice(at: ScreenPoint): void {
+function showSideNotice(at: ScreenPoint, gift: boolean): void {
   const el = document.createElement("div");
   el.className = "sideNotice gameUi";
-  el.innerHTML = `サイド落ち<small>相手に +1</small>`;
+  el.innerHTML = gift ? `サイド落ち<small>相手に +1</small>` : "サイド落ち";
   el.style.left = `${at.x}px`;
   el.style.top = `${at.y}px`;
   document.body.appendChild(el);
@@ -239,17 +244,19 @@ export function launchFallTrails(): void {
     if (c === RUSH_COMBO && (LIVE || !bs.rushDone)) {
       bs.rushDone = true;
       // 10 コンボごと：コインラッシュ。スクリーンからコインがどっと降り、しばらくプッシャーが速くなる
-      if (LIVE) bs.payoutTeam[teamOf(att)] += RUSH_COINS;
-      else bs.payoutLeft += RUSH_COINS;
+      const rushCoins = LIVE ? LIVE_RUSH_COINS : RUSH_COINS;
+      if (LIVE) bs.payoutTeam[teamOf(att)] += rushCoins;
+      else bs.payoutLeft += rushCoins;
       bs.rushLeft = Math.max(bs.rushLeft, RUSH_TIME);
-      bs.screen.showCutIn(att, "コインラッシュ！", `${c} COMBO　🪙×${RUSH_COINS}`);
+      bs.screen.showCutIn(att, "コインラッシュ！", `${c} COMBO　🪙×${rushCoins}`);
       bs.screen.flash(att);
       playJackpot();
     } else if (c % COMBO_BONUS_EVERY === 0 && c < RUSH_COMBO) {
       // コンボの節目：スクリーンからコインのごほうびが降ってくる（このターンの投入分として待つ）
-      if (LIVE) bs.payoutTeam[teamOf(att)] += COMBO_BONUS_COINS;
-      else bs.payoutLeft += COMBO_BONUS_COINS;
-      bs.screen.popText(att, `🪙×${COMBO_BONUS_COINS}`, "#ffe060");
+      const bonusCoins = LIVE ? LIVE_COMBO_BONUS_COINS : COMBO_BONUS_COINS;
+      if (LIVE) bs.payoutTeam[teamOf(att)] += bonusCoins;
+      else bs.payoutLeft += bonusCoins;
+      bs.screen.popText(att, `🪙×${bonusCoins}`, "#ffe060");
       bs.screen.flash(att);
       playReach();
     }
@@ -284,10 +291,12 @@ export function launchFallTrails(): void {
 }
 
 /** ボーナス物が受け皿に落ちた：そのターンのキャラに特殊効果 */
-export function onBonusWon(kind: BonusKind, p: { x: number; y: number; z: number }): void {
+export function onBonusWon(kind: BonusKind, p: { x: number; y: number; z: number }, owner = -1): void {
   if (LIVE ? bs.phase !== "live" : bs.owner === -1 || bs.phase === "over" || bs.phase === "intro") return;
-  // 同時モードでは、メダルに持ち主はなく、受け皿の左右どちらの半分に落ちたかで、得をするチームが決まる
-  const side = LIVE ? liveOwner(-1, p.x) : bs.owner;
+  // 同時モードでは、台のメダルに持ち主はなく、受け皿の左右どちらの半分に落ちたかで、得をするチームが決まる。
+  // スキルで落としたメダル（ウサギ・コアラ）は、どちらの半分に落ちても、スキルを使ったチームの得になる
+  // （素早さダウンのメダルなら、受け皿に落とせば相手の回復が遅くなる）
+  const side = LIVE ? liveOwner(owner, p.x) : bs.owner;
   const f = bs.fighters[side];
   const n = Math.round(kind.amount * f.char.bonusRate);
   bs.quietTime = 0;
@@ -350,7 +359,7 @@ export function onBonusWon(kind: BonusKind, p: { x: number; y: number; z: number
       break;
     case "spdUp":
       // 同時モードでは、しばらく投入枠の回復が速くなる
-      if (LIVE) f.hasteLeft = LIVE_SPEED_TIME;
+      if (LIVE) f.hasteLeft = LIVE_MEDAL_SPEED_TIME;
       else addAtb(side, n / 100);
       bs.screen.popText(side, "素早さ↑", "#60f0a0");
       bs.screen.flash(side);
@@ -360,7 +369,7 @@ export function onBonusWon(kind: BonusKind, p: { x: number; y: number; z: number
       const foe = pickTarget(side);
       if (foe < 0) break;
       // 同時モードでは、しばらく相手の投入枠の回復が遅くなる
-      if (LIVE) bs.fighters[foe].slowLeft = LIVE_SPEED_TIME;
+      if (LIVE) bs.fighters[foe].slowLeft = LIVE_MEDAL_SPEED_TIME;
       else addAtb(foe, -n / 100);
       bs.screen.popText(foe, "素早さ↓", "#90a0ff");
       showBonusToast(side, kind.name, DOUBLES ? `${bs.fighters[foe].char.name}の素早さ↓` : "相手の素早さ↓");
@@ -383,8 +392,14 @@ const SLIP_FRICTION = 0.2;
 export function setSlippery(on: boolean, team = -1): void {
   // 同時モード：台は両チームで使うので、スキルを使ったチームのコインだけを滑りやすくする
   if (LIVE) {
-    if (on && team >= 0) setCoinSlippery(team, true, SLIP_COIN_FRICTION);
-    else if (!on && slipCoin.team >= 0) setCoinSlippery(slipCoin.team, false, SLIP_COIN_FRICTION);
+    // 滑っている間は、その側のサイドの落とし口にふたをする（滑ったコインが横へ逃げず、前の受け皿へ向かうように）
+    if (on && team >= 0) {
+      setCoinSlippery(team, true, SLIP_COIN_FRICTION);
+      setSideLid(team, true);
+    } else if (!on && slipCoin.team >= 0) {
+      setSideLid(slipCoin.team, false);
+      setCoinSlippery(slipCoin.team, false, SLIP_COIN_FRICTION);
+    }
     return;
   }
   slipColliders.forEach((c, i) => {
@@ -424,7 +439,8 @@ export function useSkill(side: number): void {
     case "maxDrops10":
       // 同時モード：投入枠が 5 枚増える（10 枚まで。上限を超えた分を使い切るまで、枠は回復しない）。
       // 以前は「10 枚にする」だったが、撃ち切ってから使うと一気に 10 枚戻り、攻撃力の高さと合わせて強すぎたので変えた
-      if (LIVE) f.hand = Math.max(f.hand, Math.min(10, f.hand + 5));
+      // さらに 5 枚から 4 枚に減らした（自動対戦で、まだ勝率が高かったため）
+      if (LIVE) f.hand = Math.max(f.hand, Math.min(10, f.hand + LIVE_PANDA_ADD));
       else bs.maxDrops = Math.max(bs.maxDrops, 10);
       break;
     case "speedMedals":
@@ -438,7 +454,8 @@ export function useSkill(side: number): void {
       break;
     case "slipperyTable":
       if (bs.slipLeft > 0) setSlippery(false);
-      bs.slipLeft = SKILL_SLIP_TIME;
+      // 同時モードでは自分の色のコインにしか効かないので、長めにする
+      bs.slipLeft = LIVE ? LIVE_SLIP_TIME : SKILL_SLIP_TIME;
       setSlippery(true, team);
       bs.screen.popText(side, "つるつる！", "#a0e0ff");
       break;
@@ -452,15 +469,20 @@ export function useSkill(side: number): void {
       break;
     }
     case "hasteSelf":
-      // 同時モード：投入枠がすぐ満タンになり、しばらく回復も速くなる
+      // 同時モード：しばらく投入枠の回復が速くなる
       if (LIVE) {
-        f.hand = Math.max(f.hand, f.char.maxDrops);
-        f.hasteLeft = LIVE_SPEED_TIME;
+        // 投入枠をすぐ満タンにすると、撃ち切ってから使ったときに一気に戻って強すぎたので、回復が速くなるだけにした
+        f.hasteLeft = LIVE_HASTE_SELF_TIME;
       } else addAtb(side, HASTE_SELF);
       bs.screen.popText(side, "⚡↑", "#60f0a0");
       break;
     case "pusherRush":
       bs.rushLeft = Math.max(bs.rushLeft, SKILL_RUSH_TIME);
+      // 同時モード：プッシャーは 1 本なので相手にも効く。その分、自分の側の上の段にコインを降らせ、自分の得を多くする
+      if (LIVE) {
+        bs.rushDropTeam[team] += LIVE_TANUKI_COINS;
+        bs.screen.popText(side, `🪙+${LIVE_TANUKI_COINS}`, "#ffd75a");
+      }
       break;
     case "upperRain6":
       if (LIVE) bs.rushDropTeam[team] += 6;

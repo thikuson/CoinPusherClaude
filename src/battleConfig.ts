@@ -54,8 +54,8 @@ export const DEMO = !SIM && urlParams.has("demo");
 export const DEBUG = !SIM && !DEMO && urlParams.has("debug");
 /** 人の番も CPU が動かすか（自動対戦とデモ） */
 export const AUTO_1P = SIM || DEMO;
-/** 同時モードで遊ぶか（自動対戦は交互モードだけ） */
-export const LIVE = !SIM && urlParams.get("rule") === "live" && liveLineupOk(LINEUP);
+/** 同時モードで遊ぶか（自動対戦も ?battle&sim=回数&rule=live で、同時モードの総当たりができる） */
+export const LIVE = urlParams.get("rule") === "live" && (SIM || liveLineupOk(LINEUP));
 
 // ---------------------------------------------------------------
 // 台の寸法（フリーモードの台の 2/3 ほど。コインの大きさは同じ）
@@ -147,7 +147,8 @@ export const LIVE_TIME = 180; // 試合の制限時間（秒）。過ぎたら H
 export const LIVE_GOLD_AT = [60, 120]; // ゴールドラッシュが起きる、試合開始からの秒数
 // 投入できるコイン（投入枠）が 1 枚回復するまでの秒数（素早さ 1.0 のとき。素早さで割る）。
 // 枠の上限は、キャラの 1 ターンの上限（maxDrops）と同じ
-export const LIVE_REGEN = 1.6;
+// 1.6 秒だと素早さの高いキャラが連打するだけの遊びになり、両方の受け皿に雪崩のように落ちて殴り合いになったので、遅くした
+export const LIVE_REGEN = 2.4;
 export const LIVE_SPEED_TIME = 8; // 素早さのスキル・メダルで、回復が速く（遅く）なる秒数
 export const LIVE_HASTE = 2; // 速くなるときの、回復の速さの倍率
 export const LIVE_SLOW = 0.5; // 遅くなるときの、回復の速さの倍率
@@ -157,6 +158,32 @@ export const LIVE_SKILL_COOLDOWN = 10; // スキルを使ったあと、次に�
 export const LIVE_DAMAGE_MUL = 2.5;
 // 自分の色のコインが、受け皿の相手側の半分に落ちたときのダメージの割合（自分の側で押し出すほど得になるように）
 export const LIVE_AWAY_RATE = 0.5;
+// 同時モードの、試合中に降ってくるごほうびのコイン（交互より少なくする）。
+// 多いと、入れた枚数に関係なく両方の受け皿へ落ち続け、素早さや投入枠の多さが勝ち負けに効かなかったため
+export const LIVE_SPILL_DAMAGE = 90; // 与えたダメージがこの値に届くごとに、殴った側の台にコインが 1 枚降る（交互は 30）
+export const LIVE_COMBO_BONUS_COINS = 1; // 5 コンボごとのごほうびの枚数（交互は 2）
+export const LIVE_RUSH_COINS = 5; // 10 コンボのコインラッシュで降る枚数（交互は 10）
+export const LIVE_HASTE_SELF_TIME = 4; // ネコのスキルで、投入枠の回復が速くなる秒数（すぐ満タンにする効果はなくした。8 秒では 1 試合の 4 割近くが速いままで、勝率が 8 割を超えたので縮めた）
+export const LIVE_PANDA_ADD = 4; // パンダのスキルで増える投入枠（10 枚まで）
+export const LIVE_TANUKI_COINS = 4; // タヌキのスキルで、自分の側の上の段に降るコイン
+export const LIVE_SLIP_TIME = 10; // ペンギンのスキルで、自分の色のコインが滑りやすい秒数（交互は 6。8 秒では勝率が 2〜3 割にとどまったので延ばした。サイドのふたを付けた 12 秒では勝率が 6 割台まで上がったので、10 秒に戻した）
+// 素早さアップ・ダウンのメダルが受け皿に落ちたときに、回復が速く（遅く）なる秒数。
+// 同時モードでこのメダルが出るのはウサギのスキルだけ。8 秒ではウサギの勝率が 2〜3 割にとどまったので延ばした
+export const LIVE_MEDAL_SPEED_TIME = 12;
+// 速攻型と晩成型：攻撃力と防御力の差が、試合の時間とともに効いてくる（HP の差は最初から効く）。
+// 前半は 1 枚あたりのダメージがどのキャラもほぼ同じで、落とした枚数（素早さ）の勝負になる。
+// ゴールドラッシュ（LIVE_GOLD_AT）のたびに、次の段階の効き方に上がる
+// （攻撃力の高いキャラが最初から押し切ってしまい、素早さがほとんど効かなかったため）
+export const LIVE_POWER_STEPS: number[] = (() => {
+  const v = SIM ? urlParams.get("power") : null;
+  const arr = v ? v.split(",").map(Number) : [];
+  return arr.length === LIVE_GOLD_AT.length + 1 && arr.every((x) => x >= 0) ? arr : [0, 0.5, 1];
+})();
+// 同時モードで、最初に下の段（プッシャーの前）に置くコイン。少なめにして、台が育つまでは入れた枚数が効くようにする
+export const LIVE_START_LOWER = (() => {
+  const v = SIM ? Number(urlParams.get("lower")) : 0;
+  return v > 0 ? v : 60;
+})();
 
 /**
  * 投入した枚数によるダメージの倍率（1 枚で 1.1 倍、6 枚で 2.0 倍）。

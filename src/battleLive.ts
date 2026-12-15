@@ -6,10 +6,11 @@
 // ・投入できるコイン（投入枠）は、時間とともに 1 枚ずつ回復する（上限はキャラの 1 ターンの上限。回復の速さは素早さで決まる）
 // ・残っている投入枠が多いほど、受けるダメージが減る（満タンで半分）
 // ・制限時間（3 分）が過ぎたら HP で判定。HP が 0 になれば K.O.
+// ・攻撃力と防御力の差は、前半は効かず、ゴールドラッシュのたびに効いてくる（速攻型と晩成型）
 
 import { playJackpot } from "./sound";
 import { GOLD_TURN_COINS, LIVE_GOLD_AT, LIVE_GUARD_MAX, LIVE_HASTE, LIVE_REGEN, LIVE_SLOW, LIVE_TIME } from "./battleConfig";
-import { alive, bs, isHuman, stats, teamOf } from "./battleState";
+import { alive, bs, isHuman, livePower, stats, teamOf } from "./battleState";
 import { MAX_PENDING } from "./battleBoard";
 import { fallQueue, judgeByHp } from "./battleTurn";
 import { hideBanner, showToast } from "./battleHud";
@@ -28,6 +29,15 @@ export function startLive(): void {
   const firstHuman = bs.fighters.findIndex((f) => isHuman(f.idx));
   bs.lastHuman = firstHuman;
   cpuLiveBegin();
+  showToast(`前半戦：${powerText()}`);
+}
+
+/** 攻撃力と防御力の差が、いまどれだけ効くかの説明 */
+function powerText(): string {
+  const w = livePower();
+  if (w <= 0) return "攻撃力と防御力の差はまだ効かない（落とした枚数の勝負）";
+  if (w >= 1) return "攻撃力と防御力の差が、すべて効く";
+  return `攻撃力と防御力の差が ${Math.round(w * 100)}% 効く`;
 }
 
 /** 投入枠が 1 枚回復するまでの秒数 */
@@ -76,7 +86,7 @@ export function updateLive(dt: number): void {
       bs.payoutTeam[f.team] += GOLD_TURN_COINS;
       bs.screen.showCutIn(f.idx, "ゴールドラッシュ！", `🪙×${GOLD_TURN_COINS}`);
     }
-    showToast("★ゴールドラッシュ★　両方の台にコインが降ってくる");
+    showToast(`★ゴールドラッシュ★　両方の台にコインが降ってくる　${powerText()}`);
     playJackpot();
   }
   for (const f of bs.fighters) {

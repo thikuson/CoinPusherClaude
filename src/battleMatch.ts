@@ -2,7 +2,7 @@
 
 import { playDefeat, playFanfare, playFirework, playTally, playVictory } from "./sound";
 import { BattleScreen } from "./battleScreen";
-import type { CharDef } from "./battleChars";
+import { type CharDef, liveCharOf } from "./battleChars";
 import { BONUS_STARTS, DEMO, HUMANS, LIVE, MAX_TURNS, SIM, START_HAND, START_SP } from "./battleConfig";
 import { aliveOf, bs, chosenTarget, membersOf, mods, newTourStat, otherTeam, slotsOf, spillQueue, stats, teamLabel, teamOf, tourStats, wonCoins } from "./battleState";
 import { BONUS_HALF_H, WARMUP_STEPS, bonusItems, coins, removeCoinBody, pickBonusKind, placeStartCoins, screenBezels, screenMat, screenMesh, skillMedalQueue, skillMedalTeams, world } from "./battleBoard";
@@ -240,6 +240,8 @@ export function startMatch(cpu: Entry, me: Entry): void {
   // 選手の番号は、0：1P、1：敵の 1 人目、2：バディ、3：敵の 2 人目（偶数が味方、奇数が敵）
   const chars: CharDef[] = [];
   for (let k = 0; k < me.length; k++) chars.push(me[k], cpu[k]);
+  // 同時モードでは、能力の差を縮めたキャラで戦う（liveCharOf を参照）
+  if (LIVE) chars.forEach((c, i) => (chars[i] = liveCharOf(c)));
   bs.fighters = chars.map((c, idx) => ({
     idx,
     team: teamOf(idx),

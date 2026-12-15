@@ -4,6 +4,7 @@
 // ドット絵は画像ファイルを使わず、小さな画素の板（32 × 44 ドット）に円や四角を塗って作る。
 // 塗り終わったら、形の外側に 1 ドットの縁取りを付けて、ドット絵らしく見せる。
 // 表示するときは、ぼかさずに拡大して使う
+import { SIM, urlParams } from "./battleConfig";
 
 export type CharId = "dog" | "cat" | "tanuki" | "fox" | "panda" | "rabbit" | "koala" | "penguin";
 
@@ -29,13 +30,13 @@ export interface SkillDef {
 /** 同時モードでのスキルの説明（番がないので、効き方を読み替えたもの。効果の中身は battleTurn.ts の useSkill） */
 const LIVE_DESC: Record<SkillEffect, string> = {
   slowFoe: "約 8 秒、相手の投入枠の回復が遅くなる",
-  hasteSelf: "投入枠がすぐ満タンになり、約 8 秒、回復も速くなる",
-  pusherRush: "約 10 秒プッシャーが速く動く（相手にも効く）",
+  hasteSelf: "約 4 秒、投入枠の回復が速くなる",
+  pusherRush: "約 10 秒プッシャーが速く動き（相手にも効く）、自分の側の上の段にコインが 4 枚降る",
   upperRain6: "自分の側の上の段に、自分の色のコインが 6 枚降ってくる",
-  maxDrops10: "投入枠が 5 枚増える（10 枚まで。上限を超えた分を使い切るまで回復しない）",
-  speedMedals: "自分の側に、素早さアップと素早さダウンのメダルが落ちてくる",
-  rushBombMedals: "自分の側に、ラッシュメダルとボムメダルが落ちてくる",
-  slipperyTable: "約 6 秒、自分の色のコインだけが滑りやすくなる",
+  maxDrops10: "投入枠が 4 枚増える（10 枚まで。上限を超えた分を使い切るまで回復しない）",
+  speedMedals: "自分の側に、素早さアップと素早さダウンのメダルが落ちてくる（受け皿に落ちると約 12 秒効く。どちらの側に落ちても自分の得）",
+  rushBombMedals: "自分の側に、ラッシュメダルとボムメダルが落ちてくる（受け皿のどちらに落ちても自分の得）",
+  slipperyTable: "約 10 秒、自分の色のコインだけが滑りやすくなり、自分の側のサイドの落とし口にふたがかかる",
 };
 
 /** スキルの説明（同時モードでは、同時モード用の説明） */
@@ -185,6 +186,20 @@ export const CHARS: Record<CharId, CharDef> = {
 export const CHAR_IDS: CharId[] = ["dog", "cat", "tanuki", "fox", "panda", "rabbit", "koala", "penguin"];
 
 /** 色違いのキャラ（シャドウ。能力は元のキャラと同じ） */
+/**
+ * 同時モードでの能力：攻撃力・防御力・HP の、平均との差を半分にする（高い・低いの順番は変えない）。
+ * 同時モードではコインが両方の受け皿に雪崩のように落ちて殴り合いになり、素早さと 1 ターンの枚数で
+ * 差を埋める交互モードの釣り合いが効かず、勝ち負けがほぼ「攻撃力 × HP × 防御力」で決まってしまったため
+ */
+// 自動対戦では ?liveStat=1 のように変えて、縮め方ごとの勝率を比べられる（1 なら交互と同じ）
+const statParam = SIM ? Number(urlParams.get("liveStat")) : 0;
+export const LIVE_STAT_RATE = statParam > 0 && statParam <= 1 ? statParam : 0.5;
+const LIVE_HP_MID = 830; // HP の平均（8 キャラの平均 約 828）
+export function liveCharOf(c: CharDef): CharDef {
+  const mid = (v: number, m: number) => m + (v - m) * LIVE_STAT_RATE;
+  return { ...c, atk: mid(c.atk, 1), def: mid(c.def, 1), maxHp: Math.round(mid(c.maxHp, LIVE_HP_MID) / 10) * 10 };
+}
+
 export function variantOf(id: CharId): CharDef {
   const c = CHARS[id];
   return { ...c, name: `シャドウ${c.name}`, variant: true };

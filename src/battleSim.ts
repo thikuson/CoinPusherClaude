@@ -1,7 +1,7 @@
 // バトルモードの調整用の自動対戦（?battle&sim=回数）
 
 import { CHARS, CHAR_IDS, type CharId } from "./battleChars";
-import { SIM_CPU_LEVELS, SIM_ROUNDS, STEP, urlParams } from "./battleConfig";
+import { LIVE, SIM_CPU_LEVELS, SIM_ROUNDS, STEP, urlParams } from "./battleConfig";
 import { bs, stats, turnNumber } from "./battleState";
 import { camera, renderer, scene } from "./battleBoard";
 import { stepPhysics } from "./battlePhysics";
@@ -28,6 +28,8 @@ interface SimResult {
   skill: number[]; // スキルを使った回数
   side: number[]; // サイドに落ちた枚数
   maxCombo: number[];
+  dmg?: number[]; // 与えたダメージの合計
+  dmgEarly?: number[]; // 同時モードで、最初のゴールドラッシュまでに与えたダメージ
   gameSec: number; // かかったゲーム内の秒数
 }
 
@@ -40,7 +42,7 @@ const simShard = (() => {
 const simQueue: [CharId, CharId][] = []; // これから行う試合（[左, 右]）
 const simResults: SimResult[] = [];
 /** 結果を保存する名前（CPU の強さを指定したときは、強さごとに分ける） */
-const simKey = `simResults_${simShard.k}_${simShard.m}${urlParams.has("cpu") ? `_cpu${SIM_CPU_LEVELS.join("-")}` : ""}`;
+const simKey = `simResults_${LIVE ? "live_" : ""}${["liveStat", "power", "lower"].map((k) => (urlParams.has(k) ? `${k}${urlParams.get(k)}_` : "")).join("")}${simShard.k}_${simShard.m}${urlParams.has("cpu") ? `_cpu${SIM_CPU_LEVELS.join("-")}` : ""}`;
 let simTotal = 0;
 let simTicks = 0; // いまの試合で進めた物理のステップ数
 let simNext = false; // 勝負がついたので、次の試合へ進む
@@ -118,6 +120,8 @@ export function simRecord(winner: 0 | 1 | 2, reason: string, how?: SimResult["ho
     skill: two(stats.skill),
     side: two(stats.side),
     maxCombo: two(stats.maxCombo),
+    dmg: two(stats.dmg),
+    dmgEarly: two(stats.dmgEarly),
     gameSec: Math.round(simTicks * STEP),
   });
   try {
@@ -168,12 +172,17 @@ function simDraw(done: boolean): void {
     renderer.render(scene, camera);
   }
   const rows = CHAR_IDS.map((id) => {
-    let n = 0, w = 0, d = 0, ko = 0, empty = 0, judge = 0, koLoss = 0, emptyLoss = 0, sk = 0, turns = 0;
+    let n = 0, w = 0, d = 0, ko = 0, empty = 0, judge = 0, koLoss = 0, emptyLoss = 0, sk = 0, turns = 0, sec = 0, put = 0, dealt = 0, taken = 0, early = 0;
     for (const r of simResults) {
       const me = r.a === id ? 0 : r.b === id ? 1 : -1;
       if (me < 0) continue;
       n++;
       turns += r.turns;
+      sec += r.gameSec;
+      put += r.put[me];
+      dealt += r.dmg?.[me] ?? 0;
+      taken += r.dmg?.[1 - me] ?? 0;
+      early += r.dmgEarly?.[me] ?? 0;
       sk += r.skill[me];
       const win = r.winner === (me === 0 ? "a" : "b");
       if (r.winner === "draw") d++;
@@ -186,11 +195,12 @@ function simDraw(done: boolean): void {
       else if (r.how === "empty") emptyLoss++;
     }
     const pct = n ? ((w + d / 2) / n) * 100 : 0;
-    return { name: CHARS[id].name, n, w, d, pct, ko, empty, judge, koLoss, emptyLoss, sk: n ? sk / n : 0, turns: n ? turns / n : 0 };
+    const avg = (v: number) => (n ? v / n : 0);
+    return { name: CHARS[id].name, n, w, d, pct, ko, empty, judge, koLoss, emptyLoss, sk: avg(sk), turns: avg(turns), sec: avg(sec), put: avg(put), dealt: avg(dealt), taken: avg(taken), early: avg(early) };
   }).sort((x, y) => y.pct - x.pct);
   const pad = (v: string | number, w: number) => String(v).padStart(w);
   const min = (performance.now() - simStartedAt) / 60000;
-  let text = `自動対戦 ${simResults.length} / ${simTotal} 試合（${min.toFixed(1)} 分）${done ? "　完了" : ""}\n`;
+  let text = `${LIVE ? "【同時】" : ""}自動対戦 ${simResults.length} / ${simTotal} 試合（${min.toFixed(1)} 分）${done ? "　完了" : ""}\n`;
   if (!done && bs.fighters) text += `いま：${bs.fighters[0].char.name} 対 ${bs.fighters[1].char.name}　TURN ${turnNumber()}　HP ${bs.fighters[0].hp} / ${bs.fighters[1].hp}　手持ち ${bs.fighters[0].hand} / ${bs.fighters[1].hand}\n`;
   if (urlParams.has("cpu")) {
     // 強さの違う CPU を戦わせたときは、左（強さ ${SIM_CPU_LEVELS[0]}）の勝率を出す（キャラは左右を入れ替えて戦うので、キャラの差は打ち消し合う）
@@ -198,9 +208,17 @@ function simDraw(done: boolean): void {
     const w = simResults.filter((r) => r.winner === "a").length + simResults.filter((r) => r.winner === "draw").length / 2;
     text += `CPU の強さ：左 ${SIM_CPU_LEVELS[0]} 対 右 ${SIM_CPU_LEVELS[1]}　左の勝率 ${n ? ((w / n) * 100).toFixed(0) : "-"}%（${n} 試合）\n`;
   }
-  text += `\nキャラ       試合 勝率   勝(KO/手/判) 負(KO/手) 引分 スキル/試合\n`;
-  for (const r of rows) {
-    text += `${r.name.padEnd(5, "　")} ${pad(r.n, 4)} ${pad(r.pct.toFixed(0), 4)}%  ${pad(r.w, 3)}(${r.ko}/${r.empty}/${r.judge})  ${pad(r.n - r.w - r.d, 3)}(${r.koLoss}/${r.emptyLoss})  ${pad(r.d, 3)}  ${r.sk.toFixed(1)}\n`;
+  if (LIVE) {
+    // 同時モード：手持ちで負けることはないので、決着までの秒数・投入した枚数・与えた／受けたダメージを出す
+    text += `\nキャラ       試合 勝率   勝(KO/判) 負  引分 秒/試合 投入 与ダメ 前半与 受ダメ スキル\n`;
+    for (const r of rows) {
+      text += `${r.name.padEnd(5, "　")} ${pad(r.n, 4)} ${pad(r.pct.toFixed(0), 4)}%  ${pad(r.w, 3)}(${r.ko}/${r.judge})  ${pad(r.n - r.w - r.d, 3)} ${pad(r.d, 3)}  ${pad(r.sec.toFixed(0), 6)} ${pad(r.put.toFixed(0), 4)} ${pad(r.dealt.toFixed(0), 6)} ${pad(r.early.toFixed(0), 6)} ${pad(r.taken.toFixed(0), 6)} ${pad(r.sk.toFixed(1), 5)}\n`;
+    }
+  } else {
+    text += `\nキャラ       試合 勝率   勝(KO/手/判) 負(KO/手) 引分 スキル/試合\n`;
+    for (const r of rows) {
+      text += `${r.name.padEnd(5, "　")} ${pad(r.n, 4)} ${pad(r.pct.toFixed(0), 4)}%  ${pad(r.w, 3)}(${r.ko}/${r.empty}/${r.judge})  ${pad(r.n - r.w - r.d, 3)}(${r.koLoss}/${r.emptyLoss})  ${pad(r.d, 3)}  ${r.sk.toFixed(1)}\n`;
+    }
   }
   simPanel.textContent = text;
 }

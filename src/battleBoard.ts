@@ -4,7 +4,7 @@ import * as THREE from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import RAPIER from "@dimforge/rapier3d-simd-compat";
 import { SILVER_BLUE, createCoinMaterials } from "./coinTexture";
-import { BONUS_STARTS, COIN_H, LIVE, COIN_R, FRONT_Z, HOOD_BOTTOM, HOOD_DEPTH, MAX_COINS, PAYOUT_HALF_W, PUSHER_CENTER_Y, PUSHER_FRONT_MAX, PUSHER_FRONT_MIN, PUSHER_HALF_D, PUSHER_HALF_H, PUSHER_PERIOD, PUSHER_TOP, SCREEN_H, SCREEN_W, SCREEN_Y, SIDE_GAP_W, SIDE_GAP_Z0, SIDE_GAP_Z1, STEP, TABLE_HALF_W, WALL_TOP, WALL_Z } from "./battleConfig";
+import { BONUS_STARTS, COIN_H, LIVE, LIVE_START_LOWER, COIN_R, FRONT_Z, HOOD_BOTTOM, HOOD_DEPTH, MAX_COINS, PAYOUT_HALF_W, PUSHER_CENTER_Y, PUSHER_FRONT_MAX, PUSHER_FRONT_MIN, PUSHER_HALF_D, PUSHER_HALF_H, PUSHER_PERIOD, PUSHER_TOP, SCREEN_H, SCREEN_W, SCREEN_Y, SIDE_GAP_W, SIDE_GAP_Z0, SIDE_GAP_Z1, STEP, TABLE_HALF_W, WALL_TOP, WALL_Z } from "./battleConfig";
 import { bs } from "./battleState";
 
 await RAPIER.init();
@@ -157,6 +157,32 @@ export const slipColliders: RAPIER.Collider[] = [];
     edge.position.set((s * TABLE_HALF_W) / 2, 0.005, FRONT_Z - 0.1);
     scene.add(edge);
   }
+}
+
+// 同時モードで、ペンギンのスキルの間だけ、スキルを使った側のサイドの落とし口にかけるふた。
+// 滑りやすくした自分の色のコインが横へ流れてサイドに落ち、かえって損をしていたため。
+// 当たり判定はふだんは切っておき、見た目（氷のような青い板）も隠しておく
+const sideLids = [-1, 1].map((s) => {
+  const half: [number, number, number] = [SIDE_GAP_W / 2, 0.5, (SIDE_GAP_Z1 - SIDE_GAP_Z0) / 2];
+  const pos: [number, number, number] = [s * (TABLE_HALF_W - SIDE_GAP_W / 2), -0.5, (SIDE_GAP_Z0 + SIDE_GAP_Z1) / 2];
+  const collider = addStaticBox(half, pos, null);
+  collider.setEnabled(false);
+  const mesh = new THREE.Mesh(
+    new THREE.BoxGeometry(SIDE_GAP_W, 0.02, SIDE_GAP_Z1 - SIDE_GAP_Z0),
+    new THREE.MeshStandardMaterial({ color: 0xa0e0ff, emissive: 0x2070b0, transparent: true, opacity: 0.85, roughness: 0.1 }),
+  );
+  mesh.position.set(pos[0], 0.005, pos[2]);
+  mesh.visible = false;
+  scene.add(mesh);
+  return { collider, mesh };
+});
+
+/** サイドの落とし口のふたを開け閉めする（team 0 は左、1 は右） */
+export function setSideLid(team: number, on: boolean): void {
+  const lid = sideLids[team];
+  if (!lid) return;
+  lid.collider.setEnabled(on);
+  lid.mesh.visible = on;
 }
 // 左右の壁（透明なガラス）
 for (const s of [-1, 1]) {
@@ -323,8 +349,11 @@ export function spawnCoin(
 }
 
 // 最初に台に置くコイン（毎回ちがう形になるよう、ランダムな位置・向き・重なりで置く）
-const START_COINS_LOWER = 150;
-const START_COINS_UPPER = 50;
+// 同時モードでは減らす：台のコインが多いと、どちらが入れても両方の受け皿へ雪崩のように落ち、
+// 入れた枚数（素早さ・投入枠）が勝ち負けにほとんど効かなかったため。
+// 下の段はさらに少なめにして始め、台が育つまでは、素早さの高いキャラが先に受け皿へ届くようにする
+const START_COINS_LOWER = LIVE ? LIVE_START_LOWER : 150;
+const START_COINS_UPPER = LIVE ? 30 : 50;
 // 並べたあとに、プッシャーを動かして台をならす時間（ステップ数。約 3 往復分）。
 // 縁からあふれる分はこの間に落とし（だれの得にもしない）、縁ぎりぎりまでコインが詰まった状態で始める
 export const WARMUP_STEPS = Math.round((PUSHER_PERIOD * 3) / STEP);
@@ -422,9 +451,17 @@ export const BONUS_HALF_H = 0.12;
 export const BONUS_RESPAWN = 3; // 落ちてから、払い出し口から代わりが出てくるまでの秒数
 
 /** メダルの見た目（縁は金色、表と裏に効果の印） */
-const bonusMats = new Map<BonusId, THREE.Material[]>();
-function bonusMaterials(kind: BonusKind): THREE.Material[] {
-  let mats = bonusMats.get(kind.id);
+const bonusMats = new Map<string, THREE.Material[]>();
+/**
+ * スキルで落としたメダルの、持ち主のチームの色（同時モード。左は金色のチーム＝橙、右は銀青のチーム＝水色）。
+ * 台のメダルは受け皿の左右どちらに落ちたかで持ち主が決まるが、スキルのメダルはどちらに落ちても持ち主の得になるので、
+ * 縁と外側の輪をチームの色にして見分けられるようにする
+ */
+const OWNER_COLORS = ["#ff9a1a", "#4cc0ff"];
+
+function bonusMaterials(kind: BonusKind, owner = -1): THREE.Material[] {
+  const key = owner >= 0 ? `${kind.id}_${owner}` : kind.id;
+  let mats = bonusMats.get(key);
   if (mats) return mats;
   const canvas = document.createElement("canvas");
   canvas.width = 128;
@@ -434,11 +471,19 @@ function bonusMaterials(kind: BonusKind): THREE.Material[] {
   g.beginPath();
   g.arc(64, 64, 64, 0, Math.PI * 2);
   g.fill();
-  g.strokeStyle = "#ffe080";
-  g.lineWidth = 10;
+  g.strokeStyle = owner >= 0 ? OWNER_COLORS[owner] : "#ffe080";
+  g.lineWidth = owner >= 0 ? 26 : 10;
   g.beginPath();
-  g.arc(64, 64, 56, 0, Math.PI * 2);
+  g.arc(64, 64, owner >= 0 ? 51 : 56, 0, Math.PI * 2);
   g.stroke();
+  if (owner >= 0) {
+    // チームの色の太い輪の内側に白い線を引き、ふつうのメダルと見分けやすくする
+    g.strokeStyle = "#ffffff";
+    g.lineWidth = 4;
+    g.beginPath();
+    g.arc(64, 64, 36, 0, Math.PI * 2);
+    g.stroke();
+  }
   g.fillStyle = "#ffffff";
   g.font = `900 ${kind.icon.length > 1 ? 50 : 70}px Arial Black, Arial, sans-serif`;
   g.textAlign = "center";
@@ -447,9 +492,12 @@ function bonusMaterials(kind: BonusKind): THREE.Material[] {
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   const face = new THREE.MeshStandardMaterial({ map: tex, metalness: 0.3, roughness: 0.4 });
-  const edge = new THREE.MeshStandardMaterial({ color: 0xffd060, metalness: 0.9, roughness: 0.25 });
+  const edge =
+    owner >= 0
+      ? new THREE.MeshStandardMaterial({ color: OWNER_COLORS[owner], emissive: OWNER_COLORS[owner], emissiveIntensity: 0.9, metalness: 0.4, roughness: 0.3 })
+      : new THREE.MeshStandardMaterial({ color: 0xffd060, metalness: 0.9, roughness: 0.25 });
   mats = [edge, face, face];
-  bonusMats.set(kind.id, mats);
+  bonusMats.set(key, mats);
   return mats;
 }
 const bonusGeo = new THREE.CylinderGeometry(BONUS_R, BONUS_R, BONUS_HALF_H * 2, 36);
@@ -476,6 +524,7 @@ export class BonusItem {
   body: RAPIER.RigidBody | null = null;
   respawn = -1;
   temp = false; // スキルで落としたメダル（落ちたら代わりを出さずに消す）
+  owner = -1; // スキルで落としたメダルを使ったチーム（同時モードで、効果を受けるチーム。台のメダルは -1）
   mesh: THREE.Mesh;
   constructor(
     public kind: BonusKind,
@@ -504,6 +553,11 @@ export class BonusItem {
       this.body,
     );
     this.mesh.visible = true;
+  }
+  /** スキルで落としたメダルの持ち主を決める（同時モードでは、持ち主のチームの色の縁にする） */
+  setOwner(team: number): void {
+    this.owner = team;
+    if (LIVE && team >= 0) this.mesh.material = bonusMaterials(this.kind, team);
   }
   setKind(kind: BonusKind): void {
     this.kind = kind;

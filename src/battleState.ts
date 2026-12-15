@@ -5,7 +5,7 @@ import RAPIER from "@dimforge/rapier3d-simd-compat";
 import { playHeal } from "./sound";
 import type { BattleScreen } from "./battleScreen";
 import type { CharDef } from "./battleChars";
-import { AUTO_1P, BASE_DAMAGE, HUMANS, LIVE, LIVE_DAMAGE_MUL, PLAYERS, SP_MAX, TURN_TIME, comboMultiplier, dropMultiplier } from "./battleConfig";
+import { AUTO_1P, BASE_DAMAGE, HUMANS, LIVE, LIVE_DAMAGE_MUL, LIVE_GOLD_AT, LIVE_POWER_STEPS, PLAYERS, SP_MAX, TURN_TIME, comboMultiplier, dropMultiplier } from "./battleConfig";
 import type { Launcher } from "./battleBoard";
 
 /** その選手を人が動かすか（false なら CPU が動かす。自動対戦とデモでは、いつも CPU） */
@@ -121,7 +121,7 @@ export const chosenTarget = [-1, -1, -1, -1];
  * 試合の集計（選手ごと。入れた枚数・受け皿に落ちた枚数・最大コンボ・サイド落ち・スキルの回数・与えたダメージ）。
  * 結果の画面の成績と、調整用の自動対戦の集計に使う。試合を始めるときに 0 に戻す
  */
-export const stats = { put: [0, 0, 0, 0], won: [0, 0, 0, 0], maxCombo: [0, 0, 0, 0], side: [0, 0, 0, 0], skill: [0, 0, 0, 0], dmg: [0, 0, 0, 0] };
+export const stats = { put: [0, 0, 0, 0], won: [0, 0, 0, 0], maxCombo: [0, 0, 0, 0], side: [0, 0, 0, 0], skill: [0, 0, 0, 0], dmg: [0, 0, 0, 0], dmgEarly: [0, 0, 0, 0] };
 /** 大会を通した成績（1 つの組の分） */
 interface TourStat {
   dmg: number;
@@ -228,17 +228,26 @@ export function atkMul(side: number, at = bs.half): number {
   return m;
 }
 
+/** 同時モードで、いまの攻撃力と防御力の差の効き方（0〜1。ゴールドラッシュのたびに上がる） */
+export function livePower(): number {
+  const stage = LIVE_GOLD_AT.filter((t) => bs.liveTime >= t).length;
+  return LIVE_POWER_STEPS[stage];
+}
+
 /** 受け皿にコインが落ちたときのダメージと、回避されたか */
 /** @param mul そのほかの倍率（同時モードで、受け皿の相手側に落ちたコインは LIVE_AWAY_RATE） */
 export function rollDamage(att: number, target: number, comboNow: number, mul = 1): { dmg: number; miss: boolean } {
   const A = bs.fighters[att];
   const D = bs.fighters[target];
-  const atk = A.char.atk * atkMul(att);
+  // 同時モードでは、攻撃力と防御力の差を、試合の段階に応じて効かせる（1.0 との差に効き方をかける）
+  const w = LIVE ? livePower() : 1;
+  const atk = (1 + (A.char.atk - 1) * w) * atkMul(att);
+  const def = 1 + (D.char.def - 1) * w;
   const miss = Math.random() < D.char.eva;
   const guard = 1 - D.guard;
   // 同時モードには 1 ターンの投入枚数がないので、決まった倍率を使う
   const dropMul = LIVE ? LIVE_DAMAGE_MUL : dropMultiplier(bs.drops);
-  const dmg = Math.max(1, Math.round((BASE_DAMAGE * atk * dropMul * mul * comboMultiplier(comboNow) * guard) / D.char.def));
+  const dmg = Math.max(1, Math.round((BASE_DAMAGE * atk * dropMul * mul * comboMultiplier(comboNow) * guard) / def));
   return { dmg, miss };
 }
 

@@ -1,7 +1,7 @@
 // バトルモードのキャラクター選択の画面
 
 import { playReelStop, unlockAudio } from "./sound";
-import { CHARS, CHAR_IDS, type CharId, makePortrait, skillDesc } from "./battleChars";
+import { CHARS, CHAR_IDS, type CharId, liveCharOf, makePortrait, skillDesc } from "./battleChars";
 import { DEMO, DOUBLES, HUMANS, LINEUP, LIVE, PLAYERS } from "./battleConfig";
 import { bs, lineupLabel, slotsOf } from "./battleState";
 import { createTournament, showBracket } from "./battleTournament";
@@ -65,7 +65,8 @@ export function showCharSelect(picks: CharId[] = []): void {
   el.id = "charSelect";
   const ids = CHAR_IDS.filter((id) => !taken.includes(id));
   const cards = ids.map((id) => {
-    const c = CHARS[id];
+    // 同時モードでは、差を縮めた能力を見せる（liveCharOf を参照）
+    const c = LIVE ? liveCharOf(CHARS[id]) : CHARS[id];
     // 能力は文字の代わりに記号で示す（マウスを乗せると名前が出る）
     const stat = (label: string, v: number, max: number) =>
       `<div class="stat"><span class="icon">${label}</span><span class="bar"><span style="width:${Math.min(100, (v / max) * 100)}%"></span></span></div>`;
