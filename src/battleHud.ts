@@ -61,7 +61,17 @@ export function layoutBand(): void {
   const boardBottom = projectY(0, -0.6, FRONT_Z); // 台の手前の縁の下
   const top = topEl.getBoundingClientRect().bottom + BAND_GAP;
   const orderTop = orderEl.getBoundingClientRect().top;
-  const limit = (orderTop > 0 ? orderTop : window.innerHeight) - BAND_GAP; // 台の下端を、順番の線より上に収める
+  // 台の下端を、順番の線より上に収める。同時モードには順番の線がないので、操作ボタン（スライダーと「投入」）より上に収める
+  // （以前は画面の下端まで使っていたので、台の手前が操作ボタンの下に隠れていた）
+  let bottomY = orderTop > 0 ? orderTop : window.innerHeight;
+  const pad = document.getElementById("touchPad");
+  if (orderTop <= 0 && pad) {
+    // 試合の始めは操作ボタンを隠していることがあるので、位置は CSS の値から求める
+    const cs = getComputedStyle(pad);
+    const padTop = window.innerHeight - parseFloat(cs.bottom) - parseFloat(cs.height);
+    if (padTop > 0) bottomY = Math.min(bottomY, padTop);
+  }
+  const limit = bottomY - BAND_GAP;
   // 投入機より上と台の下の空きを合わせた分だけ、帯を高くできる（横幅いっぱいに写せる高さが上限）
   const w = window.innerWidth - 16 - BAND_BORDER * 2;
   const srcH = BAND_SRC_BOTTOM - bs.screen.viewTop;
@@ -516,6 +526,22 @@ export function buildTop(): void {
   topState = "";
 }
 
+/** スキルの説明が 2 行分の高さに収まるまで、文字を小さくする（下の段の高さを変えないため。style.css を参照） */
+// 下の段を隠している間は測れないので、出してから（updateUi で）測り直す
+let descFitPending = false;
+function fitSkillDesc(): void {
+  const el = bottomEl.querySelector<HTMLElement>(".skillBtn .desc");
+  descFitPending = !el || el.clientHeight === 0;
+  if (!el || descFitPending) return;
+  el.style.fontSize = "";
+  let size = parseFloat(getComputedStyle(el).fontSize);
+  while (el.scrollHeight > el.clientHeight + 1 && size > 8) {
+    size -= 0.5;
+    el.style.fontSize = `${size}px`;
+  }
+}
+window.addEventListener("resize", () => fitSkillDesc());
+
 /** 下の段のスキルのボタンを、どの選手のスキルで作ったか */
 let bottomFor = -1;
 
@@ -557,6 +583,7 @@ export function buildBottom(): void {
   });
   bottomEl.classList.toggle("team1", teamOf(bottomFor) === 1);
   bottomState = "";
+  fitSkillDesc();
 }
 
 /** 同時モードの、スキルのボタンの「SP ○」の所に出す文字（使ったあとの待ち時間は残りの秒数） */
@@ -590,6 +617,7 @@ function effectChips(side: number): string {
 let topState = "";
 let bottomState = "";
 export function updateUi(): void {
+  if (descFitPending) fitSkillDesc();
   if (LIVE) {
     updateUiLive();
     return;
