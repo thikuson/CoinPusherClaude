@@ -5,11 +5,11 @@ import RAPIER from "@dimforge/rapier3d-simd-compat";
 import { playDodge, playFanfare, playHeal, playHit, playJackpot, playKo, playMiss, playReach, playReelStop, playSkill, playTurn, playWin } from "./sound";
 import { GainTrails, type ScreenPoint } from "./gainTrails";
 import { BIG_HIT_EVERY, BIG_HIT_FROM, COMBO_BONUS_COINS, COMBO_BONUS_EVERY, COMBO_WINDOW, DEMO, DOUBLES, LIVE, LIVE_AWAY_RATE, LIVE_COMBO_BONUS_COINS, LIVE_GOLD_AT, LIVE_HASTE_SELF_TIME, LIVE_MEDAL_SPEED_TIME, LIVE_PANDA_ADD, LIVE_RUSH_COINS, LIVE_SLIP_TIME, LIVE_SPILL_DAMAGE, LIVE_TANUKI_COINS, LIVE_TIME, LIVE_SKILL_COOLDOWN, LIVE_SPEED_TIME, GOLD_TURNS, GOLD_TURN_COINS, GUARD_BASE_DROPS, GUARD_PER_SLOT, HUMANS, MAX_TURNS, PAYOUT_HALF_W, PUSHER_FRONT_MAX, PUSHER_FRONT_MIN, PUSHER_PERIOD, QUIET_TIME, QUIET_TIME_EMPTY, RETURN_RATE, RUSH_COINS, RUSH_COMBO, RUSH_TIME, SCREEN_H, SCREEN_W, SCREEN_Y, SETTLE_MAX, SETTLE_MAX_EMPTY, SETTLE_SPEED, SIDE_GAP_W, SIM, SPILL_DAMAGE, SPILL_MAX_PER_TURN, SP_PER_COIN, TABLE_HALF_W, TURN_TIME, WALL_Z } from "./battleConfig";
-import { PINCH_ATK, type TeamNo, addSp, alive, aliveOf, bs, controller, forgetTarget, heal, humansOf, inPinch, isHuman, membersOf, mods, otherTeam, pickTarget, rollDamage, spillQueue, stats, teamOf, turnNumber, wonCoins } from "./battleState";
+import { PINCH_ATK, type TeamNo, addSp, alive, aliveOf, bs, controller, forgetTarget, heal, humansOf, inPinch, isHuman, liveFront, membersOf, mods, otherTeam, pickTarget, rollDamage, spillQueue, stats, swapping, teamOf, turnNumber, wonCoins } from "./battleState";
 import { type BonusKind, MAX_PENDING, SLIP_COIN_FRICTION, camera, coins, setCoinSlippery, setSideLid, skillMedalQueue, skillMedalTeams, slipCoin, slipColliders, slipFrictions, tableMat } from "./battleBoard";
 import { BAND_SRC_BOTTOM, type EndReason, KO_AFTERGLOW, KO_CAM_TIME, KO_CAM_TIME_SUB, TURN_RESULT_TIME, bandRect, hideBanner, hideTurnResult, popPanel, showBanner, showBigHit, showBonusToast, showEndNotice, showHandoff, showToast, showTurnResult } from "./battleHud";
 import { cpuBegin } from "./battleCpu";
-import { liveDrop, startLive, updateLive } from "./battleLive";
+import { liveDrop, startLive, stepForward, updateLive } from "./battleLive";
 import { endGame } from "./battleMatch";
 
 /** ダメージを与える（HP が 0 になったら、KO の演出をしてから勝負がつく） */
@@ -17,8 +17,8 @@ export function applyDamage(side: number, n: number): void {
   if (bs.phase === "over" || !alive(side)) return;
   const f = bs.fighters[side];
   if (LIVE) {
-    // 同時モード：攻撃したのは相手のチーム（シングルスなので 1 人）。与えたダメージの合計が区切りを越えるごとに、コインが飛び散る
-    const att = membersOf(otherTeam(f.team))[0];
+    // 同時モード：攻撃したのは相手のチームの、前に出ている選手。与えたダメージの合計が区切りを越えるごとに、コインが飛び散る
+    const att = liveFront(otherTeam(f.team));
     const A = bs.fighters[att];
     const before = Math.floor(A.dmgDealt / LIVE_SPILL_DAMAGE);
     A.dmgDealt += Math.min(n, f.hp);
@@ -52,6 +52,8 @@ export function applyDamage(side: number, n: number): void {
       bs.koHold = KO_CAM_TIME_SUB;
       showToast(`${f.char.name}が K.O.！`);
       forgetTarget(side);
+      // 同時モード：前の選手が倒れたら、後ろの選手が前に出る
+      if (LIVE && liveFront(f.team) === side) stepForward(f.team);
       return;
     }
     bs.screen.ko(side, true);
@@ -124,11 +126,11 @@ export function onCoinWon(p: { x: number; y: number; z: number }, team: number =
 }
 
 /**
- * 同時モードの持ち主の選手（シングルスなので、チームの番号と選手の番号が同じ）。
- * 持ち主のないコイン・メダルは、受け皿の左右どちらの半分に落ちたかで決める
+ * 同時モードの持ち主の選手（そのチームの、前に出ている選手）。
+ * 持ち主のないコイン・メダルは、受け皿の左右どちらの半分に落ちたかで、チームを決める
  */
 function liveOwner(team: number, x: number): number {
-  return team >= 0 ? team : x < 0 ? 0 : 1;
+  return liveFront(team >= 0 ? (team as TeamNo) : x < 0 ? 0 : 1);
 }
 
 /** 同時モードで、受け皿にコインが落ちた：コインの色のチームが攻撃し、SP がたまる（手持ちには戻らない） */
@@ -202,7 +204,7 @@ export function spillFrom(side: number, n: number): void {
   // 同時モード：殴られた側の投入枠は減らさない（枠は 4〜8 枚しかなく、減らすとすぐ玉切れになるため）。
   // 殴った側へのごほうびとして、殴った側の台にコインが降るだけにする
   if (LIVE) {
-    const att = membersOf(otherTeam(teamOf(side)))[0];
+    const att = liveFront(otherTeam(teamOf(side)));
     bs.screen.popText(att, `🪙+${n}`, "#ffe060");
     return;
   }
@@ -263,11 +265,16 @@ export function launchFallTrails(): void {
     popPanel(att, "gain");
     const hit = () => {
       bs.pendingHits--;
+      // 同時モード：光が届くまでに交代していたら、いま前に出ている選手が攻撃する
+      const who = LIVE ? liveFront(teamOf(att)) : att;
       // 相手とダメージは、攻撃の動きを始めるときに決める（それまでに相手が倒れていたら、もう 1 人を狙う）
-      bs.screen.attack(att, c, () => {
-        const target = pickTarget(att);
+      bs.screen.attack(who, c, () => {
+        const target = pickTarget(who);
         if (target < 0) return null;
-        const { dmg, miss } = rollDamage(att, target, c, p.mul);
+        const roll = rollDamage(who, target, c, p.mul);
+        const dmg = roll.dmg;
+        // 相手が交代で入れ替わっている間は、攻撃が当たらない
+        const miss = roll.miss || (LIVE && swapping(teamOf(target)));
         return {
           target,
           text: String(dmg),
@@ -316,12 +323,18 @@ export function onBonusWon(kind: BonusKind, p: { x: number; y: number; z: number
           // 光が届くまでに相手が倒れていたら、もう 1 人を狙う
           const target = alive(foe) ? foe : pickTarget(side);
           if (target < 0) return null;
+          // 同時モード：相手が交代で入れ替わっている間は、ボムも当たらない
+          const miss = LIVE && swapping(teamOf(target));
           return {
             target,
             text: `BOMB ${n}`,
-            miss: false,
-            lethal: n >= bs.fighters[target].hp,
+            miss,
+            lethal: !miss && n >= bs.fighters[target].hp,
             onImpact: () => {
+              if (miss) {
+                playDodge();
+                return;
+              }
               playHit(6);
               applyDamage(target, n);
             },
@@ -416,6 +429,8 @@ export function canUseSkill(side: number): boolean {
   if (LIVE) {
     const f = bs.fighters?.[side];
     if (!f || bs.phase !== "live" || bs.paused || bs.koHold > 0 || !alive(side) || bs.liveTime >= LIVE_TIME) return false;
+    // ダブルスでは、前に出ている選手だけが使える（後ろの選手の SP は、そのまま残る）
+    if (liveFront(f.team) !== side) return false;
     return f.skillCd <= 0 && f.sp >= f.char.skill.cost;
   }
   if (bs.phase !== "turn" || bs.owner !== side || bs.paused || bs.skillUsed) return false;
@@ -765,7 +780,7 @@ export function judgeByHp(): void {
   const hpOf = (team: TeamNo) => membersOf(team).reduce((s, i) => s + (bs.fighters[i].down ? 0 : bs.fighters[i].hp), 0);
   const a = hpOf(0);
   const b = hpOf(1);
-  const reason = LIVE ? `決まり手：判定（時間切れ。HP ${a} 対 ${b}）` : `決まり手：判定（${MAX_TURNS} ターン終了。HP ${DOUBLES ? "の合計 " : ""}${a} 対 ${b}）`;
+  const reason = LIVE ? `決まり手：判定（時間切れ。HP ${DOUBLES ? "の合計 " : ""}${a} 対 ${b}）` : `決まり手：判定（${MAX_TURNS} ターン終了。HP ${DOUBLES ? "の合計 " : ""}${a} 対 ${b}）`;
   if (a === b) endGame(2, reason);
   else endGame(a > b ? 0 : 1, reason);
 }

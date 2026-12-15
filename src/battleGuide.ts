@@ -6,7 +6,7 @@
 
 import * as THREE from "three";
 import { COIN_R, LIVE, PUSHER_TOP, WALL_Z } from "./battleConfig";
-import { bs, controller, isHuman, liveTwoNow } from "./battleState";
+import { bs, controller, isHuman } from "./battleState";
 import { chuteExitOf, scene } from "./battleBoard";
 import { aimLauncher } from "./battleInput";
 import { guideEnabled } from "./battleHud";
@@ -68,8 +68,8 @@ let flow = 0; // 点を流す量
 
 /** ガイドを出す場面か（ガイドを出す設定にしていて、人の番で、コインを入れている間。KO の演出中は出さない） */
 function guideWanted(): boolean {
-  // 同時モードでは、試合中はいつも出す。ガイドは 1 組しかなく、人が 2 人の試合では片方の人の分しか出せないので、出さない
-  const playing = LIVE ? bs.phase === "live" && isHuman(controller()) && !liveTwoNow() : bs.phase === "turn" && isHuman(bs.owner);
+  // 同時モードでは、試合中はいつも出す（バディが前に出ている間は、aimLauncher が null になって出さない）
+  const playing = LIVE ? bs.phase === "live" && isHuman(controller()) : bs.phase === "turn" && isHuman(bs.owner);
   return guideEnabled() && playing && !bs.paused && bs.koBlend <= 0.05;
 }
 

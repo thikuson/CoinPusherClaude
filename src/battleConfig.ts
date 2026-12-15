@@ -9,9 +9,11 @@ const LINEUPS = ["1-C", "1-2", "1C-CC", "12-CC", "1C-2C", "12-3C", "1C-23", "12-
 const vsParam = urlParams.get("vs");
 /**
  * 同時モード（?battle&vs=1-C&rule=live）。両チームが同時にコインを投入して戦う（ふつうは交互＝順番制）。
- * いまはシングルス（1 対 CPU・1 対 2）だけ。ダブルスの割り当てが付いていたら、交互モードで遊ぶ
+ * シングルスは 1P 対 CPU だけ（1P 対 2P は、スマホ 1 台で 2 人が同時に操作するのが難しいので外した）。
+ * ダブルスは「1P・バディ 対 CPU」と「1P・2P 対 CPU」。前に出た 1 人ずつが戦い、後ろの 1 人と交代できる。
+ * ほかの割り当てが付いていたら、交互モードで遊ぶ
  */
-const LIVE_LINEUPS = ["1-C", "1-2"];
+const LIVE_LINEUPS = ["1-C", "1C-CC", "12-CC"];
 /** 同時モードで選べる組み合わせか（タイトル画面のボタンを暗くするのにも使う） */
 export function liveLineupOk(vs: string): boolean {
   return LIVE_LINEUPS.includes(vs);
@@ -153,6 +155,9 @@ export const LIVE_SPEED_TIME = 8; // 素早さのスキル・メダルで、回�
 export const LIVE_HASTE = 2; // 速くなるときの、回復の速さの倍率
 export const LIVE_SLOW = 0.5; // 遅くなるときの、回復の速さの倍率
 export const LIVE_GUARD_MAX = 0.5; // 投入枠が満タンのときのガード（受けるダメージの減る割合）。残りの枠の割合に比例する
+// 同時モードのダブルス：前に出た 1 人ずつが戦い、後ろの 1 人と交代できる
+export const LIVE_SWAP_TIME = 1.5; // 交代で入れ替わっている秒数（この間は、相手の攻撃がすべて MISS になる）
+export const LIVE_SWAP_COOLDOWN = 30; // 交代したあと、次に交代できるまでの秒数
 export const LIVE_SKILL_COOLDOWN = 10; // スキルを使ったあと、次に使えるまでの秒数
 // 同時モードのダメージの倍率（交互モードの「投入した枚数による倍率」の代わり。数字は遊びながら調整する）
 export const LIVE_DAMAGE_MUL = 2.5;

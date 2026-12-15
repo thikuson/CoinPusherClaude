@@ -240,10 +240,9 @@ export function showTitle(): void {
     `</section>` +
     `<section class="mode battle">` +
     `<h2>バトルモード</h2>` +
-    `<p class="desc">コインを落として戦おう。1 台の端末で 4 人まで遊べる</p>` +
-    // 遊び方の切り替え：交互（素早さで決まる順番に投入する）と、同時（両チームが同時に投入する。1 対 1 だけ）
+    `<p class="desc">コインを落として戦おう。</p>` +
+    // 遊び方の切り替え：交互（素早さで決まる順番に投入する）と、同時（両チームが同時に投入する。前に出た 1 人ずつが戦う）
     `<div class="ruleSwitch"><button data-rule="turn">交互（順番制）</button><button data-rule="live">同時（リアルタイム）</button></div>` +
-    `<div class="ruleNote"></div>` +
     `<div class="lineupGrid">` +
     `<span></span><span class="colHead singles">シングルス</span><span class="colHead doubles">ダブルス</span>` +
     row(1, ["1-C"], ["1C-CC"]) +
@@ -257,7 +256,7 @@ export function showTitle(): void {
     `<a class="credit" href="https://github.com/thikuson/CoinPusherClaude" target="_blank" rel="noopener">© 2026 thikuson</a>`;
   document.body.appendChild(title);
   // 遊び方（交互／同時）の切り替え。選んだ方はブラウザーに覚えておく。
-  // 同時モードは 1 対 1 だけなので、それ以外の組み合わせのボタンは押せなくする
+  // 同時モードで選べない組み合わせ（liveLineupOk を参照）のボタンは押せなくする
   let rule = "turn";
   try {
     rule = localStorage.getItem(RULE_KEY) === "live" ? "live" : "turn";
@@ -267,8 +266,6 @@ export function showTitle(): void {
   const applyRule = () => {
     title.querySelectorAll<HTMLButtonElement>(".ruleSwitch button").forEach((b) => b.classList.toggle("on", b.dataset.rule === rule));
     title.querySelectorAll<HTMLButtonElement>(".lineup").forEach((b) => (b.disabled = rule === "live" && !liveLineupOk(b.dataset.vs!)));
-    title.querySelector(".ruleNote")!.textContent =
-      rule === "live" ? "両チームが同時にコインを投入する。シングルスだけ（2 人は 1 台で同時に操作）" : "素早さで決まる順番に投入する。人が交代で操作する";
     try {
       localStorage.setItem(RULE_KEY, rule);
     } catch {

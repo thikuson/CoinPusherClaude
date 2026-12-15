@@ -4604,58 +4604,46 @@ body.liveMode #bTop .turnNo.hurry b {
   background: linear-gradient(90deg, #a0e8ff, #3a9ae8);
 }
 
-/* 人が 2 人のときの下の段：左に 1P、右に 2P のスキルのボタン */
-#bBottom .turnBar.liveTwo {
-  justify-content: space-between;
+/* 同時モードのダブルス：「交代」のボタン（ターン終了のボタンの場所に出す） */
+body.liveMode.liveDoubles #bBottom #endTurn {
+  display: block;
+  background: linear-gradient(#2a8ae0, #1a4a9c);
 }
 
-#bBottom .turnBar.liveTwo .info {
-  flex: 1;
+body.liveMode.liveDoubles #bBottom #endTurn:disabled {
+  background: rgba(60, 50, 70, 0.9);
 }
 
-#bBottom .skillBtn.t1 .who {
-  background: #7fdcff;
-  color: #002040;
+/* 交代したあとの待ち時間（残りの秒数） */
+body.liveMode.liveDoubles #bBottom #endTurn .wait {
+  display: block;
+  font-size: 11px;
+  font-weight: normal;
 }
 
-/* 人が 2 人のときの操作ボタン（タッチ操作の端末）：1P は左、2P は右に置く */
-body.battleMode #touchPad.livePad.p0 {
-  left: 12px;
-  right: auto;
+/* 同時モードのダブルス：後ろにいる選手の枠は暗くして「控え」と重ねる */
+.bPanel.bench {
+  opacity: 0.55;
 }
 
-@media (max-width: 600px) {
-  body.battleMode #touchPad.livePad {
-    width: auto;
-  }
-  body.battleMode #touchPad.livePad.p0 {
-    left: 4px;
-    right: calc(50% + 2px);
-  }
-  body.battleMode #touchPad.livePad.p1 {
-    left: calc(50% + 2px);
-    right: 4px;
-  }
-  body.battleMode #touchPad.livePad .drop {
-    flex: 0 0 64px;
-    font-size: 14px;
-    letter-spacing: 0;
-  }
-  /* 2 人のスキルのボタンは、横に 2 つ並べ（スマホの下の段は格子に並べているので、ここだけ横並びに戻す）、説明を省いて小さくする */
-  #bBottom .turnBar.liveTwo {
-    display: flex;
-    gap: 6px;
-  }
-  #bBottom .turnBar.liveTwo .skillBtn {
-    width: calc(50% - 3px);
-    grid-row: auto;
-  }
-  #bBottom .turnBar.liveTwo .skillBtn .desc {
-    display: none;
-  }
-  #bBottom .turnBar.liveTwo .info {
-    display: none;
-  }
+.bPanel.bench::after {
+  content: "控え";
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  font-weight: 900;
+  letter-spacing: 0.2em;
+  color: #e0e8ff;
+  text-shadow: 0 0 4px #000, 0 0 4px #000;
+  pointer-events: none;
+}
+
+/* 交代で入れ替わっている間（相手の攻撃が当たらない）は、前に出た選手の枠を光らせる */
+.bPanel.swapping {
+  box-shadow: 0 0 10px 3px #a0e8ff;
 }
 
 /* メニュー：バトルモードの遊び方（交互／同時）の切り替え */
@@ -4683,35 +4671,11 @@ body.battleMode #touchPad.livePad.p0 {
   background: linear-gradient(#e08a20, #9c4a10);
 }
 
-#title .ruleNote {
-  margin: -4px 0 8px;
-  font-size: 12px;
-  text-align: center;
-  color: #c8d4f0;
-}
-
 /* 同時モードで選べない組み合わせ（ダブルス・3 人以上）は暗くする */
 #title .mode.battle button.lineup:disabled {
   opacity: 0.3;
   cursor: default;
   filter: grayscale(0.8);
-}
-
-/* 2 人で出る大会の、人と CPU の試合：人の側の操作ボタンだけを、1 人用と同じ位置に出す */
-body.battleMode #touchPad.livePad.solo {
-  left: auto;
-  right: 12px;
-}
-
-@media (max-width: 600px) {
-  body.battleMode #touchPad.livePad.solo {
-    left: 4px;
-    right: 4px;
-  }
-  body.battleMode #touchPad.livePad.solo .drop {
-    flex: 0 0 96px;
-    font-size: 16px;
-  }
 }
 
 /* 同時モード：スキルを使ったあとの待ち時間（使えない間は SP のバーを灰色にし、「スキル× 残り秒数」の札を出す） */

@@ -22,6 +22,7 @@ const FINISHER_HOLD = 0.5; // とどめの攻撃で、カメラがスクリー�
 const FINISHER_RATE = 0.45; // とどめの攻撃の、当たるまでの動きの速さ（ふだんの何倍か。当たったあとは KO のスローモーション）
 const SWAP_DELAY = 1.1; // 手前のキャラが倒れてから、前後を入れ替え始めるまでの時間（KO からの時間）
 const SWAP_TIME = 0.7; // 前後を入れ替える動きの長さ
+const LIVE_SWAP_ANIM = 1.0; // 同時モードの「交代」で、前後を入れ替える動きの長さ（入れ替わっている 1.5 秒のうちに終える）
 const FINISHER_DURATION = 0.6; // とどめの攻撃の長さ（ほかの攻撃が控えていても縮めない） // ダブルスで 1 人目が倒れたときの「K.O.」を消し始める時間と、消し終える時間（KO からの時間）
 
 /** キャラの立ち位置（x：体の中心、feet：足もとの y、scale：ドット絵の拡大率） */
@@ -217,6 +218,12 @@ export class BattleScreen {
   private slowLeft = 0; // スローモーションの残り時間（実際の秒数）
   // ダブルスで手前のキャラが倒れ、後ろのキャラが残っているときに、前後の立ち位置を入れ替える進み具合（チームごとに 0〜1）
   private readonly swap = [0, 0];
+  /**
+   * 前後の立ち位置を、ゲームの側から決めるか（同時モードのダブルス。交代で何度も入れ替わる）。
+   * そのときは swapGoal（0：1 人目が前、1：2 人目が前）へ向けて動かし、倒れたら入れ替える仕組みは使わない
+   */
+  private manualFront = false;
+  private readonly swapGoal = [0, 0];
   /** とどめの攻撃が動き出す前に呼ぶ（battleMatch.ts で、カメラをスクリーンへ寄せ始める） */
   onFinisher: ((target: number) => void) | null = null;
   /** 勝ったあとの花火が開いたときに呼ぶ（battleMatch.ts で音を鳴らす） */
@@ -254,6 +261,16 @@ export class BattleScreen {
   /** HP のバーより下の、キャラを映す部分の上端の y（スマホの帯には、ここから下を写す） */
   get viewTop(): number {
     return this.doubles ? 68 : 54;
+  }
+
+  /**
+   * 同時モードのダブルスで、そのチームの前に出る選手を決める（second：2 人目を前にするか。instant：動かさずにすぐ置く）。
+   * 前の選手が倒れたばかりなら、倒れる演出を見せてから入れ替える
+   */
+  setFront(team: 0 | 1, second: boolean, instant = false): void {
+    this.manualFront = true;
+    this.swapGoal[team] = second ? 1 : 0;
+    if (instant) this.swap[team] = this.swapGoal[team];
   }
 
   /** 前後を入れ替える動きの進み具合（0〜1。ゆっくり動き出して、ゆっくり止まる） */
@@ -489,7 +506,17 @@ export class BattleScreen {
     this.updateCelebration(dt);
     // ダブルスで手前のキャラが倒れ、後ろのキャラが残っていたら、倒れ終わったあとで前後を入れ替える
     // （後ろのキャラが前へ出て、倒れたキャラは奥へ下がる。いったん始めたら最後まで動かす）
-    if (this.doubles) {
+    if (this.doubles && this.manualFront) {
+      for (const t of [0, 1]) {
+        const goal = this.swapGoal[t];
+        if (this.swap[t] === goal) continue;
+        // いま前にいる選手が倒れたばかりなら、倒れる演出が終わるまで待つ
+        const front = this.swap[t] < 0.5 ? t : t + 2;
+        if (this.koTime[front] >= 0 && this.koTime[front] < SWAP_DELAY) continue;
+        const step = dt / LIVE_SWAP_ANIM;
+        this.swap[t] = goal > this.swap[t] ? Math.min(goal, this.swap[t] + step) : Math.max(goal, this.swap[t] - step);
+      }
+    } else if (this.doubles) {
       for (const t of [0, 1]) {
         const start = this.koTime[t] >= SWAP_DELAY && this.koTime[t + 2] < 0;
         if (this.swap[t] > 0 || start) this.swap[t] = Math.min(1, this.swap[t] + dt / SWAP_TIME);

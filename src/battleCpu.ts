@@ -10,11 +10,11 @@
 //      押し出しを増やすスキルは、相手のガードが薄い番に使う。終盤は、勝っていれば守り、負けていれば攻める
 
 import * as THREE from "three";
-import { FRONT_Z, LIVE, LIVE_TIME, MAX_TURNS, SIDE_GAP_W, SIM, SIM_CPU_LEVELS, TABLE_HALF_W } from "./battleConfig";
-import { alive, aliveOf, bs, isHuman, membersOf, otherTeam, teamOf, turnNumber } from "./battleState";
+import { DOUBLES, FRONT_Z, LIVE, LIVE_TIME, MAX_TURNS, SIDE_GAP_W, SIM, SIM_CPU_LEVELS, TABLE_HALF_W } from "./battleConfig";
+import { type TeamNo, alive, aliveOf, bs, humansOf, isHuman, liveFront, membersOf, otherTeam, teamOf, turnNumber } from "./battleState";
 import { bonusItems, coins, teamOfCoin } from "./battleBoard";
 import { canUseSkill, finishInput, requestDrop, useSkill } from "./battleTurn";
-import { canLiveDrop } from "./battleLive";
+import { canLiveDrop, canSwap, swapFront } from "./battleLive";
 import { tour } from "./battleTournament";
 
 // ---------------------------------------------------------------
@@ -272,11 +272,28 @@ function cpuUseSkillLive(me: number, level: number): boolean {
   return false;
 }
 
+/**
+ * 同時モードのダブルスで、人のいない（CPU だけの）チームが交代するか。
+ * 前の選手の HP が赤くなり、後ろの選手の方が HP に余裕があれば交代する（人のいるチームは、人が決める）
+ */
+function cpuSwapLive(): void {
+  if (!DOUBLES) return;
+  for (const team of [0, 1] as TeamNo[]) {
+    if (humansOf(team).length > 0 || !canSwap(team)) continue;
+    const front = bs.fighters[liveFront(team)];
+    const back = bs.fighters[membersOf(team).find((i) => i !== front.idx)!];
+    const ratio = (x: typeof front) => x.hp / x.char.maxHp;
+    if (ratio(front) < 0.3 && ratio(back) > ratio(front) + 0.2) swapFront(team);
+  }
+}
+
 function updateCpuLive(dt: number): void {
   if (bs.phase !== "live" || bs.koHold > 0 || bs.liveTime >= LIVE_TIME) return;
+  cpuSwapLive();
   for (const f of bs.fighters) {
     const me = f.idx;
-    if (isHuman(me) || !alive(me)) continue;
+    // ダブルスでは、前に出ている選手だけが動く
+    if (isHuman(me) || !alive(me) || liveFront(f.team) !== me) continue;
     liveTimer[me] -= dt;
     if (liveTimer[me] > 0) continue;
     const level = liveLevel[me];
@@ -285,7 +302,7 @@ function updateCpuLive(dt: number): void {
       continue;
     }
     // 枠をいくつ残してガードにするか（相手の HP が少なければ、残さずに攻める）
-    const foe = aliveOf(otherTeam(f.team))[0];
+    const foe = liveFront(otherTeam(f.team));
     const finishing = foe !== undefined && bs.fighters[foe].hp <= bs.fighters[foe].char.maxHp * 0.15;
     const reserve = finishing ? 0 : level;
     if (f.hand > reserve && canLiveDrop(me)) {

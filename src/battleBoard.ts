@@ -4,7 +4,7 @@ import * as THREE from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import RAPIER from "@dimforge/rapier3d-simd-compat";
 import { SILVER_BLUE, createCoinMaterials } from "./coinTexture";
-import { BONUS_STARTS, COIN_H, LIVE, LIVE_START_LOWER, COIN_R, FRONT_Z, HOOD_BOTTOM, HOOD_DEPTH, MAX_COINS, PAYOUT_HALF_W, PUSHER_CENTER_Y, PUSHER_FRONT_MAX, PUSHER_FRONT_MIN, PUSHER_HALF_D, PUSHER_HALF_H, PUSHER_PERIOD, PUSHER_TOP, SCREEN_H, SCREEN_W, SCREEN_Y, SIDE_GAP_W, SIDE_GAP_Z0, SIDE_GAP_Z1, STEP, TABLE_HALF_W, WALL_TOP, WALL_Z } from "./battleConfig";
+import { BONUS_STARTS, COIN_H, DOUBLES, LIVE, LIVE_START_LOWER, COIN_R, FRONT_Z, HOOD_BOTTOM, HOOD_DEPTH, MAX_COINS, PAYOUT_HALF_W, PUSHER_CENTER_Y, PUSHER_FRONT_MAX, PUSHER_FRONT_MIN, PUSHER_HALF_D, PUSHER_HALF_H, PUSHER_PERIOD, PUSHER_TOP, SCREEN_H, SCREEN_W, SCREEN_Y, SIDE_GAP_W, SIDE_GAP_Z0, SIDE_GAP_Z1, STEP, TABLE_HALF_W, WALL_TOP, WALL_Z } from "./battleConfig";
 import { bs } from "./battleState";
 
 await RAPIER.init();
@@ -14,6 +14,8 @@ document.getElementById("hud")?.remove();
 document.body.classList.add("battleMode");
 // 同時モードでは、順番制の表示（順番の線・ターン終了・早送りなど）を style.css で隠す
 if (LIVE) document.body.classList.add("liveMode");
+// 同時モードのダブルス：下の段に「交代」のボタンを出す（style.css）
+if (LIVE && DOUBLES) document.body.classList.add("liveDoubles");
 
 // ---------------------------------------------------------------
 // 描画の準備

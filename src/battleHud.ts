@@ -5,11 +5,11 @@ import { playFanfare, playReelStop, playTurn, setAudioPaused, setSoundSettings, 
 import { type CharDef, getSprite, makePortrait, skillDesc } from "./battleChars";
 import { usesTouchPad } from "./touchPad";
 import { DEBUG, DEMO, DOUBLES, FRONT_Z, HUMANS, LIVE, LIVE_DAMAGE_MUL, MAX_TURNS, SCREEN_H, SCREEN_W, SCREEN_Y, SIM, SP_MAX, TABLE_HALF_W, TURN_TIME, WALL_Z, dropMultiplier } from "./battleConfig";
-import { type TeamNo, alive, atkMul, bs, chosenTarget, controller, isHuman, liveTwoNow, membersOf, selectedTarget, teamOf, turnHolder, turnNumber, whoLabel } from "./battleState";
+import { type TeamNo, alive, atkMul, bs, chosenTarget, controller, isHuman, liveFront, membersOf, selectedTarget, teamOf, turnHolder, turnNumber, whoLabel } from "./battleState";
 import { CAM_POS, CAM_TARGET, CHUTE_TOP_Y, LAUNCHER_PIVOT_Z, camera, frameMat, screenBezels, screenMat, screenMesh } from "./battleBoard";
-import { canEndTurn, canResign, canUseSkill, finishInput, guardFor, resign, useSkill } from "./battleTurn";
-import { humanSkill, keys } from "./battleInput";
-import { liveLeft } from "./battleLive";
+import { canEndTurn, canResign, canUseSkill, finishInput, guardFor, resign } from "./battleTurn";
+import { humanSkill, humanSwap, keys } from "./battleInput";
+import { canSwap, liveLeft } from "./battleLive";
 
 /** 画面下の順番の線（キャラの顔のアイコンが、左から右へ進む） */
 const orderEl = document.createElement("div");
@@ -519,18 +519,18 @@ export function buildTop(): void {
 /** 下の段のスキルのボタンを、どの選手のスキルで作ったか */
 let bottomFor = -1;
 
-/** 下の段のスキルのボタンに出す選手（いま操作している人。人がいなければ最初の選手） */
+/**
+ * 下の段のスキルのボタンに出す選手（いま操作している人。人がいなければ最初の選手）。
+ * 同時モードでは、いま操作している人のチームの、前に出ている選手（バディが前なら、バディのスキル）
+ */
 function bottomFighter(): number {
-  return Math.max(0, controller());
+  const c = Math.max(0, controller());
+  return LIVE && bs.fighters ? liveFront(teamOf(c)) : c;
 }
 
 /** 下の段：ターンの情報・スキルのボタン・ターン終了ボタン（人が交代したら、その人のスキルで作り直す） */
 export function buildBottom(): void {
   bottomFor = bottomFighter();
-  if (liveTwoNow()) {
-    buildBottomLiveTwo();
-    return;
-  }
   const s = bs.fighters[bottomFor].char.skill;
   // 人が 2 人以上のときは、だれのスキルかを札で示す
   const who = HUMANS > 1 && isHuman(bottomFor) ? `<span class="who">${whoLabel(bottomFor)}</span>` : "";
@@ -541,43 +541,21 @@ export function buildBottom(): void {
     `<span class="top">${who}<span class="name">${s.name}</span><span class="cost">SP ${s.cost}</span></span>` +
     `<span class="desc">${skillDesc(s, LIVE)}</span>` +
     `</button>` +
-    `<button id="endTurn" title="ターン終了（E キー）">ターン終了<span class="key">E</span></button>` +
+    // 同時モードでは、ターン終了の代わりに「交代」（ダブルスだけ出す。style.css）
+    (LIVE
+      ? `<button id="endTurn" class="swapBtn" title="前と後ろの選手を入れ替える（C キー）">交代<span class="key">C</span></button>`
+      : `<button id="endTurn" title="ターン終了（E キー）">ターン終了<span class="key">E</span></button>`) +
     `</div>`;
   bottomEl.querySelector("#endTurn")!.addEventListener("click", () => {
     unlockAudio();
-    if (canEndTurn()) finishInput("end");
+    if (LIVE) humanSwap();
+    else if (canEndTurn()) finishInput("end");
   });
   bottomEl.querySelector("#skillBtn")!.addEventListener("click", () => {
     unlockAudio();
     if (!DEMO) humanSkill(); // デモでは、スキルは CPU が使う
   });
   bottomEl.classList.toggle("team1", teamOf(bottomFor) === 1);
-  bottomState = "";
-}
-
-/**
- * 同時モードで人が 2 人のとき：下の段に、1P（左）と 2P（右）のスキルのボタンを並べる。
- * ターン終了のボタンはない（style.css で隠す）
- */
-function buildBottomLiveTwo(): void {
-  const btn = (side: number) => {
-    const s = bs.fighters[side].char.skill;
-    const key = side === 0 ? "S" : "↓";
-    return (
-      `<button class="skillBtn t${side}" data-idx="${side}" title="スキル（${key} キー）">` +
-      `<span class="top"><span class="who">${whoLabel(side)}</span><span class="name">${s.name}</span><span class="cost">SP ${s.cost}</span></span>` +
-      `<span class="desc">${skillDesc(s, LIVE)}</span>` +
-      `</button>`
-    );
-  };
-  bottomEl.innerHTML = `<div class="turnBar liveTwo">${btn(0)}<div class="info"></div>${btn(1)}</div>`;
-  bottomEl.querySelectorAll<HTMLButtonElement>(".skillBtn").forEach((b) => {
-    b.addEventListener("click", () => {
-      unlockAudio();
-      useSkill(Number(b.dataset.idx));
-    });
-  });
-  bottomEl.classList.remove("team1");
   bottomState = "";
 }
 
@@ -898,6 +876,7 @@ function updateUiLive(): void {
   for (const f of bs.fighters) {
     parts.push(`${f.hp}|${f.hand}|${Math.floor(f.sp)}|${effectChips(f.idx)}|${alive(f.idx)}|${Math.ceil(f.skillCd)}`);
   }
+  parts.push(`${bs.liveFront.join(",")}|${bs.swapLeft.map((t) => t > 0).join(",")}`);
   const left = liveLeft();
   const state = `${parts.join("/")}|${Math.ceil(left)}|${bs.phase}`;
   if (state !== topState) {
@@ -919,6 +898,9 @@ function updateUiLive(): void {
       p.querySelector(".spbar")!.classList.toggle("cooldown", f.skillCd > 0);
       p.querySelector(".effects")!.innerHTML = effectChips(side);
       p.classList.toggle("down", !alive(side));
+      // ダブルス：後ろにいる選手の枠は暗くして「控え」と出す。入れ替わっている間は、前に出た選手の枠を光らせる
+      p.classList.toggle("bench", DOUBLES && alive(side) && liveFront(f.team) !== side);
+      p.classList.toggle("swapping", DOUBLES && liveFront(f.team) === side && bs.swapLeft[f.team] > 0);
     }
     // 時計の代わりに、残り時間を出す（最後の 10 秒は赤く点滅させる）
     const t = topEl.querySelector<HTMLElement>(".turnNo")!;
@@ -938,13 +920,17 @@ function updateUiLive(): void {
   }
   bs.screen.targetMark = -1;
 
-  // 下の段：スキルのボタン（人が 2 人なら 2 つ）と、ダメージの倍率・いまのガード
-  if (bottomFighter() !== bottomFor || liveTwoNow() !== !!bottomEl.querySelector(".liveTwo")) buildBottom();
+  // 下の段：スキルのボタンと、ダメージの倍率・いまのガード、ダブルスでは「交代」のボタン
+  if (bottomFighter() !== bottomFor) buildBottom();
   const btns = [...bottomEl.querySelectorAll<HTMLButtonElement>(".skillBtn")];
-  const sides = btns.map((b, k) => (b.dataset.idx ? Number(b.dataset.idx) : k === 0 ? bottomFor : -1));
+  const sides = btns.map(() => bottomFor);
   const me = bs.fighters[bottomFor];
-  const info = liveTwoNow() ? "" : `×${LIVE_DAMAGE_MUL.toFixed(2)}|🛡${Math.round(me.guard * 100)}%`;
-  const bState = `${info}|${sides.map((i) => `${canUseSkill(i)}${liveCostText(i)}`).join("/")}|${bs.phase}`;
+  const info = `×${LIVE_DAMAGE_MUL.toFixed(2)}|🛡${Math.round(me.guard * 100)}%`;
+  const ctrl = controller();
+  const swapTeam = teamOf(Math.max(0, ctrl));
+  const swapOk = DOUBLES && !DEMO && isHuman(ctrl) && canSwap(swapTeam);
+  const swapCd = Math.ceil(bs.swapCd[swapTeam]);
+  const bState = `${info}|${sides.map((i) => `${canUseSkill(i)}${liveCostText(i)}`).join("/")}|${bs.phase}|${swapOk}|${swapCd}`;
   if (bState !== bottomState) {
     bottomState = bState;
     const mulEl = bottomEl.querySelector(".mul");
@@ -959,5 +945,12 @@ function updateUiLive(): void {
       if (cost) cost.textContent = liveCostText(i);
     });
     bottomEl.classList.toggle("mine", bs.phase === "live" && isHuman(bottomFor));
+    // 交代のボタン：交代したあとの待ち時間は、残りの秒数を出す
+    const sw = bottomEl.querySelector<HTMLButtonElement>("#endTurn");
+    if (sw && DOUBLES) {
+      sw.disabled = !swapOk;
+      // 残りの秒数は、キーの案内（スマホでは隠す）とは別の札にして、スマホでも出す
+      sw.innerHTML = swapCd > 0 ? `交代<span class="wait">あと ${swapCd} 秒</span>` : `交代<span class="key">C</span>`;
+    }
   }
 }

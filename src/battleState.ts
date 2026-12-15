@@ -14,11 +14,16 @@ export function isHuman(i: number): boolean {
 }
 
 /**
- * いまの試合が、同時モードで人が 2 人の試合か（1 台の端末で 2 人が同時に操作する）。
- * 2 人で出るトーナメントでも、人と CPU の試合では 1 人用の操作と表示にする
+ * 同時モードで、いま前に出て戦っている選手（チームごと）。シングルスでは、チームの番号と同じ。
+ * ダブルスでは、後ろの選手は攻撃も投入もせず、攻撃も受けない（投入枠だけは時間で回復する）
  */
-export function liveTwoNow(): boolean {
-  return LIVE && !AUTO_1P && !!bs.fighters && bs.fighters.filter((f) => isHuman(f.idx)).length === 2;
+export function liveFront(team: TeamNo): number {
+  return bs.liveFront[team];
+}
+
+/** 同時モードのダブルスで、いまそのチームが交代して入れ替わっている途中か（この間は、相手の攻撃がすべて MISS になる） */
+export function swapping(team: TeamNo): boolean {
+  return bs.swapLeft[team] > 0;
 }
 
 /** 札の決まり：人は「1P」〜「4P」、人が 1 人だけのときの味方の CPU は「バディ」、ほかは「CPU」 */
@@ -202,6 +207,11 @@ export function humansOf(team: TeamNo): number[] {
  * その相手が倒れていたら、まだ戦える敵から選び直す（いなければ -1）
  */
 export function pickTarget(att: number): number {
+  // 同時モードでは、相手のチームの前に出ている選手しか狙えない
+  if (LIVE) {
+    const t = liveFront(otherTeam(teamOf(att)));
+    return alive(t) ? t : -1;
+  }
   const foes = aliveOf(otherTeam(teamOf(att)));
   if (foes.length === 0) return -1;
   if (isHuman(att) && foes.includes(chosenTarget[att])) return chosenTarget[att];
@@ -309,6 +319,9 @@ interface BattleState {
   payoutTeam: [number, number];
   liveTime: number;
   liveGold: number;
+  liveFront: [number, number];
+  swapLeft: [number, number];
+  swapCd: [number, number];
   rushDropTimer: number;
   rushLeft: number;
   slipLeft: number;
@@ -362,6 +375,9 @@ export const bs: BattleState = {
   payoutTeam: [0, 0], // 同時モード：チームごとの、払い出し口から降らせるコインの残り（同上）
   liveTime: 0, // 同時モード：試合が始まってからの秒数
   liveGold: 0, // 同時モード：起きたゴールドラッシュの回数
+  liveFront: [0, 1], // 同時モード：チームごとの、前に出て戦っている選手（liveFront を参照）
+  swapLeft: [0, 0], // 同時モードのダブルス：チームごとの、交代で入れ替わっている残り秒数
+  swapCd: [0, 0], // 同時モードのダブルス：チームごとの、次に交代できるまでの残り秒数
   rushDropTimer: 0,
   rushLeft: 0, // プッシャーが速く動く残り秒数
   slipLeft: 0, // 台の上が滑りやすい残り秒数（ペンギンのスキル）
