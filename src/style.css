@@ -111,7 +111,7 @@ body:has(#loading) #hud {
   background: repeating-linear-gradient(-45deg, #1f6fd0 0 10px, #134a96 10px 20px);
 }
 
-/* バトルモードのデモでは、一時停止などのボタンの並びの中に置く */
+/* バトルモードのデモでは、一時停止のボタンの右に置く */
 #modeBadge.battle {
   position: static;
   align-self: center;
@@ -328,20 +328,17 @@ body:has(#loading) #hud {
   gap: 8px;
 }
 
-/* 画面左下の操作ボタン（保存・一時停止・音の設定） */
+/* 画面左下の一時停止のボタン。保存・音の設定・メニューへは、一時停止の画面（.pausePanel）にまとめる */
 #controls {
   position: fixed;
   left: 16px;
   bottom: 16px;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  max-width: calc(100vw - 230px);
   z-index: 6;
 }
 
-/* 操作ボタンは、文字が変わっても幅が変わらないよう固定幅にする */
 #controls button {
   white-space: nowrap;
   text-align: center;
@@ -350,32 +347,9 @@ body:has(#loading) #hud {
   color: #fff;
 }
 
-#saveBtn {
-  width: 230px;
-  height: 44px;
-  padding: 0 8px;
-  border-radius: 10px;
-  border: 2px solid #8fd0ff;
-  background: linear-gradient(#2a70c0, #1a3c80);
-  font-size: 16px;
-  font-weight: bold;
-}
-
-#saveBtn:hover,
-#pauseBtn:hover,
-#soundGroup button:hover:not(:disabled) {
-  filter: brightness(1.15);
-}
-
-#saveBtn.blocked {
-  background: rgba(40, 30, 50, 0.85);
-  border-color: rgba(143, 208, 255, 0.35);
-  color: rgba(255, 255, 255, 0.6);
-  font-size: 13px;
-}
-
+/* 止めていない間は「❚❚」だけの小さなボタン。止めている間は「▶ 再開」と出すので広げる */
 #pauseBtn {
-  width: 118px;
+  width: 56px;
   height: 44px;
   padding: 0 8px;
   border-radius: 10px;
@@ -385,40 +359,22 @@ body:has(#loading) #hud {
   font-weight: bold;
 }
 
+#pauseBtn:hover {
+  filter: brightness(1.15);
+}
+
 #pauseBtn.active {
+  width: 118px;
   border-color: #80ff90;
   background: linear-gradient(#2c9a48, #17602a);
 }
 
-/* メニューへ（操作ボタンの並びの右端） */
-#menuBtn {
-  height: 44px;
-  padding: 0 14px;
-  border-radius: 10px;
-  border: 2px solid #c0c0d0;
-  background: linear-gradient(#5a5a70, #33334a);
-  font-size: 15px;
-  font-weight: bold;
-}
-
-#menuBtn:hover,
-#pauseOverlay .toMenu:hover {
-  filter: brightness(1.15);
-}
-
-/* 一時停止の画面の「メニューへ」（スマホでは、ここからメニューへ戻る） */
-#pauseOverlay .toMenu {
-  margin-top: 8px;
-  height: 44px;
-  padding: 0 22px;
-  border-radius: 10px;
-  border: 2px solid #c0c0d0;
-  background: linear-gradient(#5a5a70, #33334a);
-  color: #fff;
-  font-family: inherit;
-  font-size: 16px;
-  font-weight: bold;
-  cursor: pointer;
+/* バトルのデモの結果の見出し（勝ったキャラの名前を出すので長くなる）は、画面の幅に収まるよう小さくする */
+#dialog .label.named {
+  font-size: clamp(22px, 6.5vw, 48px);
+  letter-spacing: 0.04em;
+  white-space: normal;
+  text-align: center;
 }
 
 /* メニューへ戻るかを聞く画面の見出し（ほかの画面の大きな文字より小さくする） */
@@ -443,68 +399,6 @@ body:has(#loading) #hud {
 #dialog #menuCancel {
   border-color: #c0c0d0;
   background: linear-gradient(#5a5a70, #33334a);
-}
-
-/* 音の設定：ON/OFF ボタンと、音量の上下ボタンをひとまとめにする */
-#soundGroup {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px;
-  border-radius: 10px;
-  background: rgba(0, 0, 0, 0.55);
-  border: 1px solid rgba(255, 255, 255, 0.3);
-}
-
-#soundGroup button {
-  padding: 6px 10px;
-  border-radius: 7px;
-  border: 1px solid rgba(255, 255, 255, 0.4);
-  background: rgba(255, 255, 255, 0.12);
-  font-size: 14px;
-  font-weight: bold;
-}
-
-#soundGroup button:disabled {
-  opacity: 0.35;
-  cursor: default;
-}
-
-#soundGroup #soundToggle {
-  width: 92px;
-}
-
-#soundGroup #soundToggle.off {
-  background: rgba(200, 40, 60, 0.6);
-}
-
-#soundGroup #volLevel {
-  width: 56px;
-  font-variant-numeric: tabular-nums;
-  text-align: center;
-  font-size: 13px;
-}
-
-#soundGroup.muted #volLevel {
-  opacity: 0.45;
-}
-
-/* 音の設定をまとめた小さなボタン（「🔊 5」）。スマホの縦向きだけに出し、押すと音の設定の小窓を開く */
-#soundMini {
-  display: none;
-  height: 32px;
-  padding: 0 6px;
-  border-radius: 10px;
-  border: 2px solid #c0c0d0;
-  background: linear-gradient(#5a5a70, #33334a);
-  font-size: 13px;
-  font-weight: bold;
-  font-variant-numeric: tabular-nums;
-}
-
-#soundMini.off {
-  border-color: #ff9090;
-  background: linear-gradient(#a03040, #601828);
 }
 
 /* 一時停止中の表示（操作ボタンより下に重ね、ボタンは押せるようにしておく） */
@@ -542,6 +436,126 @@ body:has(#bControls) #pauseOverlay {
 #pauseOverlay .hint {
   font-size: 16px;
   opacity: 0.85;
+}
+
+/* 一時停止の画面の設定パネル（フリーモードとバトルモードで共通）。
+   保存・音・早送り・ガイド・メニューへなど、コイン落としの操作に直接関係のないボタンは、遊んでいる最中に
+   間違えて押さないよう、画面には出さずにここへまとめる */
+#pauseOverlay .pausePanel {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  width: min(320px, calc(100vw - 32px));
+  padding: 14px;
+  border-radius: 14px;
+  background: rgba(10, 8, 24, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+}
+
+#pauseOverlay .pausePanel .row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+#pauseOverlay .pausePanel button {
+  flex: 1;
+  height: 44px;
+  margin: 0;
+  padding: 0 8px;
+  border-radius: 10px;
+  border: 2px solid #c0c0d0;
+  background: linear-gradient(#5a5a70, #33334a);
+  color: #fff;
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: bold;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* 縦に並べるボタン（再開・保存・メニューへ）は、決めた高さのまま並べる（flex: 1 のままだと、高さが文字の分まで縮む） */
+#pauseOverlay .pausePanel > button {
+  flex: none;
+}
+
+#pauseOverlay .pausePanel button:hover:not(:disabled) {
+  filter: brightness(1.15);
+}
+
+#pauseOverlay .pausePanel button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+#pauseOverlay .pausePanel button.active {
+  border-color: #80ff90;
+  background: linear-gradient(#2c9a48, #17602a);
+}
+
+/* 再開：いちばん押してほしいボタンなので、大きく緑にする */
+#pauseOverlay .pausePanel button.resume {
+  height: 52px;
+  font-size: 18px;
+  border-color: #80ff90;
+  background: linear-gradient(#2c9a48, #17602a);
+}
+
+/* 音の設定：ON/OFF と、音量の −・＋ */
+#pauseOverlay .pausePanel .soundRow button.toggle,
+#pauseOverlay .pausePanel #soundToggle {
+  flex: 0 0 104px;
+}
+
+#pauseOverlay .pausePanel .soundRow button.off,
+#pauseOverlay .pausePanel #soundToggle.off {
+  border-color: #ff9090;
+  background: linear-gradient(#a03040, #601828);
+}
+
+#pauseOverlay .pausePanel .soundRow .level,
+#pauseOverlay .pausePanel #volLevel {
+  flex: 0 0 64px;
+  font-size: 14px;
+  font-weight: bold;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  white-space: nowrap;
+}
+
+#pauseOverlay .pausePanel .soundRow.muted .level,
+#pauseOverlay .pausePanel #soundGroup.muted #volLevel {
+  opacity: 0.45;
+}
+
+/* 保存（フリーモード）。保存できないときは暗くして、理由を添える */
+#pauseOverlay .pausePanel #saveBtn {
+  border-color: #8fd0ff;
+  background: linear-gradient(#2a70c0, #1a3c80);
+}
+
+#pauseOverlay .pausePanel #saveBtn.blocked {
+  border-color: rgba(143, 208, 255, 0.35);
+  background: rgba(40, 30, 50, 0.85);
+  color: rgba(255, 255, 255, 0.6);
+  font-size: 13px;
+}
+
+/* メニューへ：ほかのボタンと押し間違えないよう、線で区切って少し離す */
+#pauseOverlay .pausePanel button.toMenu {
+  flex: none;
+  margin-top: 6px;
+  position: relative;
+}
+
+#pauseOverlay .pausePanel button.toMenu::before {
+  content: "";
+  position: absolute;
+  left: -4px;
+  right: -4px;
+  top: -10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.2);
 }
 
 /* 保存したときなどの短いお知らせ */
@@ -603,9 +617,10 @@ body.titleMode #fever {
   display: none !important;
 }
 
+/* メニューの画面。いちばん下の作者の表記の帯（#titleCredit）の上までを使う */
 #title {
   position: fixed;
-  inset: 0;
+  inset: 0 0 var(--credit-h) 0;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -665,24 +680,33 @@ body.titleMode #fever {
   opacity: 0.85;
 }
 
-/* タイトル画面の作者の表記（画面の右下に小さく出す） */
-#title .credit {
-  position: absolute;
-  right: 12px;
-  bottom: 8px;
+/* タイトル画面の作者の表記：画面のいちばん下の帯の右端に小さく出す。
+   メニューはこの帯の上までの範囲でスクロールするので、スクロールしても右下から動かず、ボタンにもかぶらない */
+:root {
+  --credit-h: 24px;
+}
+
+#titleCredit {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: var(--credit-h);
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  background: rgba(10, 5, 20, 0.8);
+  z-index: 10;
+}
+
+#titleCredit a {
   font-size: 12px;
   color: rgba(255, 255, 255, 0.55);
   text-decoration: none;
 }
 
-/* 横向きのスマホなど高さが足りない画面では、隅に重ねるとバトルモードのボタンにかぶるので、メニューの下に並べる */
-@media (max-height: 500px) {
-  #title .credit {
-    position: static;
-  }
-}
-
-#title .credit:hover {
+#titleCredit a:hover {
   color: rgba(255, 255, 255, 0.9);
   text-decoration: underline;
 }
@@ -947,6 +971,17 @@ body.paused *::after {
   box-shadow: none;
 }
 
+/* 手持ちが 0 枚のときの「投入」ボタン：押せないことがわかるよう灰色にする */
+#touchPad button.drop:disabled {
+  border-color: rgba(255, 255, 255, 0.25);
+  background: linear-gradient(#55505e, #35303e);
+  color: rgba(255, 255, 255, 0.45);
+  box-shadow: none;
+  text-shadow: none;
+  transform: none;
+  filter: none;
+}
+
 #touchPad.hidden {
   display: none !important;
 }
@@ -1088,42 +1123,15 @@ button {
     display: none;
   }
 
-  #controls {
-    max-width: none;
-    gap: 4px;
-  }
-  /* 操作ボタンの並びに「メニューへ」は入りきらないので、一時停止の画面から戻る */
-  #menuBtn {
-    display: none;
-  }
   #dialog .label.menuAsk {
     font-size: 24px;
   }
-  #saveBtn {
-    width: 84px;
-    height: 40px;
-    font-size: 14px;
-  }
-  #saveBtn.blocked {
-    font-size: 10px;
-    white-space: normal;
-    line-height: 1.1;
-  }
   #pauseBtn {
-    width: 96px;
     height: 40px;
     font-size: 13px;
   }
-  #soundGroup button {
-    padding: 5px 8px;
-    font-size: 13px;
-  }
-  #soundGroup #soundToggle {
-    width: 64px;
-  }
-  #soundGroup #volLevel {
-    width: 44px;
-    font-size: 12px;
+  #pauseBtn.active {
+    width: 96px;
   }
 
   #sweepBtn,
@@ -1208,12 +1216,12 @@ button {
   #zeroWarn {
     top: 136px;
   }
-  /* 開いた一覧は、保存などのボタンや音の設定の小窓より手前に出す */
+  /* 開いた一覧は、一時停止のボタンより手前に出す */
   #info.open {
     z-index: 7;
   }
 
-  /* 保存・一時停止・音の設定は、画面の上の「LEVEL」と同じ行の左側に、小さめのボタンとして並べる。
+  /* 一時停止のボタンは、画面の上の「LEVEL」と同じ行の左側に、小さめのボタンとして置く。
      遊んでいる間によく押すボタンではないので上へ移し、下のボタンの段を減らして、
      受け皿や CHECK の部分（コインを獲得するところ）がボタンに隠れないようにする。
      LEVEL の下の行は空けて、JP の皿（JP 抽選中にカメラが寄ったときも）にかからないようにする */
@@ -1224,46 +1232,17 @@ button {
     bottom: auto;
     flex-wrap: nowrap;
   }
-  /* デモモードでは、左上の「デモ」の札の右に並べる（デモには保存ボタンがないので、同じ行に収まる） */
+  /* デモモードでは、左上の「デモ」の札の右に並べる */
   body:has(#modeBadge) #controls {
     left: 68px;
   }
-  #saveBtn {
-    width: 52px;
-    height: 32px;
-    font-size: 13px;
-  }
-  /* 保存できないときは、ボタンを暗くするだけにして、理由の文字は出さない（押すと理由が出る） */
-  #saveBtn .why {
-    display: none;
-  }
-  #saveBtn.blocked {
-    font-size: 13px;
-    white-space: nowrap;
-    opacity: 0.45;
-  }
-  /* 一時停止は記号だけにする（止めている間は「▶ 再開」と出す） */
   #pauseBtn {
-    width: 64px;
+    width: 48px;
     height: 32px;
     font-size: 13px;
   }
-  #pauseBtn:not(.active) .lbl {
-    display: none;
-  }
-  #soundMini {
-    display: block;
-  }
-  /* 音の設定（ON/OFF と音量）は、「🔊 5」を押したときだけ、ボタンの下に小窓として出す */
-  #soundGroup {
-    display: none;
-    position: absolute;
-    top: calc(100% + 6px);
-    left: 0;
-    background: rgba(10, 8, 24, 0.92);
-  }
-  #controls.soundOpen #soundGroup {
-    display: flex;
+  #pauseBtn.active {
+    width: 84px;
   }
 
   /* 下の段：目押し・ゴールドラッシュ（左右に半分ずつ） */
@@ -1306,6 +1285,7 @@ button {
     gap: 14px;
     justify-content: flex-start;
     padding-top: 24px;
+    padding-bottom: 12px;
     overflow-y: auto;
   }
   #title h1 {
@@ -1389,15 +1369,10 @@ button {
     top: 46px;
   }
 
-  /* 台の左下：操作ボタンを縦に並べる */
+  /* 台の左下：一時停止のボタン */
   #controls {
     left: 6px;
     bottom: 6px;
-    width: 220px;
-  }
-  #saveBtn,
-  #pauseBtn {
-    width: 108px;
   }
 
   /* 台の右下：上から操作ボタン（↑・↓・投入）・目押し・ゴールドラッシュ */
@@ -1474,7 +1449,7 @@ body.battleMode #toast {
   min-width: 0;
 }
 
-/* 一時停止・音・メニューへ（画面のいちばん下の真ん中）。
+/* 一時停止のボタン（画面のいちばん下の真ん中）。ほかの設定のボタンは、一時停止の画面（.pausePanel）にまとめる。
    一時停止の幕（#pauseOverlay、バトルモードでは z-index 8）より手前に出し、一時停止中でも「再開」を押せるようにする */
 #bControls {
   position: fixed;
@@ -1501,81 +1476,19 @@ body.battleMode #toast {
   cursor: pointer;
 }
 
-#bControls button:first-child {
-  width: 92px;
+/* 止めていない間は「❚❚」だけの小さなボタン。止めている間は「▶ 再開」と出すので広げる */
+#bControls button.pauseBtn {
+  width: 48px;
 }
 
-#bControls button.active {
+#bControls button.pauseBtn.active {
+  width: 92px;
   border-color: #80ff90;
   background: linear-gradient(#2c9a48, #17602a);
 }
 
 #bControls button:hover {
   filter: brightness(1.15);
-}
-
-/* 音のボタン：音を消しているときは赤くする */
-#bControls button.soundBtn.off {
-  border-color: #ff9090;
-  background: linear-gradient(#a03040, #601828);
-}
-
-/* 音の設定の小窓（音のボタンを押すと、ボタンの並びの上に開く） */
-#bSoundPop {
-  position: absolute;
-  left: 50%;
-  bottom: calc(100% + 6px);
-  transform: translateX(-50%);
-  display: none;
-  align-items: center;
-  gap: 4px;
-  padding: 4px;
-  border-radius: 10px;
-  background: rgba(0, 0, 0, 0.75);
-  border: 1px solid rgba(255, 255, 255, 0.3);
-}
-
-#bControls.soundOpen #bSoundPop {
-  display: flex;
-}
-
-#bSoundPop button {
-  min-width: 34px;
-}
-
-#bControls #bSoundPop button.toggle {
-  width: 84px;
-}
-
-#bSoundPop button:disabled {
-  opacity: 0.35;
-  cursor: default;
-  filter: none;
-}
-
-#bSoundPop .level {
-  width: 52px;
-  color: #fff;
-  font-size: 12px;
-  font-weight: bold;
-  font-variant-numeric: tabular-nums;
-  text-align: center;
-  white-space: nowrap;
-}
-
-#bSoundPop.muted .level {
-  opacity: 0.45;
-}
-
-/* 早送りと押し間違えないよう、「メニューへ」だけ少し離す */
-#bControls button.menuBtn {
-  margin-left: 18px;
-}
-
-/* 人の番など、早送りが効かない場面では薄くする（押して切り替えることはできる） */
-#bControls button.idle {
-  opacity: 0.45;
-  filter: saturate(0.3);
 }
 
 /* 残り時間のアナログ時計 */
@@ -1860,6 +1773,71 @@ body.battleMode #toast {
   text-align: center;
 }
 
+/* ターン数（同時モードは残り時間）と、その下の「台の上」の枚数 */
+#bTop .turnBox {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+
+/* 「台の上」のコインの枚数（バトルの目安）。邪魔にならないよう小さく控えめに出す */
+#bTop .onTable {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  padding: 1px 8px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.5);
+  font-size: 11px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+#bTop .onTable:empty {
+  display: none;
+}
+
+#bTop .onTable .lbl {
+  opacity: 0.75;
+}
+
+#bTop .onTable b {
+  font-size: 14px;
+  color: #fff;
+}
+
+/* 同時モード：コインの色ごとの枚数（色の丸印を添える） */
+#bTop .onTable .t0,
+#bTop .onTable .t1 {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+#bTop .onTable i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  align-self: center;
+}
+
+#bTop .onTable .t0 i {
+  background: radial-gradient(circle at 35% 35%, #ffe08a, #d09010);
+}
+
+#bTop .onTable .t0 b {
+  color: #ffd75a;
+}
+
+#bTop .onTable .t1 i {
+  background: radial-gradient(circle at 35% 35%, #e0f4ff, #4a90d0);
+}
+
+#bTop .onTable .t1 b {
+  color: #a0e0ff;
+}
+
 #bTop .turnNo {
   display: inline-block;
   white-space: nowrap;
@@ -1879,7 +1857,7 @@ body.battleMode #toast {
 #bBottom {
   position: fixed;
   left: 50%;
-  bottom: 46px; /* いちばん下の一時停止などのボタンの上 */
+  bottom: 46px; /* いちばん下の一時停止のボタンの上 */
   transform: translateX(-50%);
   width: min(780px, calc(100vw - 20px));
   display: flex;
@@ -2540,19 +2518,10 @@ body.battleMode #dialog.battleResult .label.win {
   .bPanel.active {
     padding: 2px 4px;
   }
-  #bControls {
-    gap: 3px;
-  }
   #bControls button {
     height: 26px;
     padding: 0 4px;
-    font-size: 10px;
-  }
-  #bControls button:first-child {
-    width: 64px;
-  }
-  #bControls button.menuBtn {
-    margin-left: 10px;
+    font-size: 11px;
   }
   .bPanel .portrait {
     display: none;
@@ -3734,7 +3703,10 @@ body.battleMode #touchPad .turn {
 #bTop.doubles .bPanel .row .sp {
   display: none;
 }
+/* 回復のバー（同時モード）も、ほかのバーと同じく枠の幅いっぱいに置く（指定しないと、名前と枚数の 2 列のうち
+   1 列目に入ってしまい、右のチームでは枚数の幅しかなく、途中の位置から伸びているように見えていた） */
 #bTop.doubles .bPanel .hpbar,
+#bTop.doubles .bPanel .regenbar,
 #bTop.doubles .bPanel .spbar,
 #bTop.doubles .bPanel .effects {
   grid-column: 1 / -1;
@@ -3743,7 +3715,7 @@ body.battleMode #touchPad .turn {
 /* ---------------------------------------------------------------
    バトルモード：スマホの縦向き（幅 600px 以下）
    ・上：左右にキャラの枠。その下の真ん中に TURN と時計（残りの投入枚数は時計の右）
-   ・下：下から「一時停止などのボタン」「ターンの段（スキル・ターン終了）」「操作ボタン」「順番の線」
+   ・下：下から「一時停止のボタン」「ターンの段（スキル・ターン終了）」「操作ボタン」「順番の線」
    --------------------------------------------------------------- */
 @media (max-width: 600px) {
   /* 時計をちょうど真ん中に置くため、3 列に分ける（左：TURN、真ん中：時計、右：残りの枚数など）。
@@ -3755,10 +3727,21 @@ body.battleMode #touchPad .turn {
     align-items: center;
     gap: 6px;
   }
-  #bTop .turnNo {
+  #bTop .turnBox {
     justify-self: end;
+    align-items: flex-end;
+    gap: 2px;
+  }
+  #bTop .turnNo {
     font-size: 11px;
     padding: 2px 8px;
+  }
+  #bTop .onTable {
+    padding: 0 6px;
+    font-size: 10px;
+  }
+  #bTop .onTable b {
+    font-size: 12px;
   }
   /* ターン数の桁が変わっても TURN の枠の幅が変わらないよう、数字を等幅にして 2 桁分の幅をとる */
   #bTop .turnNo b {
@@ -4588,7 +4571,7 @@ body.paused #handoff {
 body.liveMode #bOrder,
 body.liveMode #bTop .clockBox,
 body.liveMode #bBottom #endTurn,
-body.liveMode #bControls .fastBtn {
+body.liveMode #pauseOverlay .fastBtn {
   display: none;
 }
 
@@ -4598,8 +4581,12 @@ body.liveMode #bTop .turnNo.hurry b {
   animation: hurry 0.5s steps(2) infinite;
 }
 
-/* 投入枠の回復の進み具合（キャラの枠の、枚数の下） */
+/* 投入枠の回復の進み具合（キャラの枠の、枚数の下）。
+   枠の中の並び（.info）が中央寄せなので、幅を指定しないとバーが中身の幅まで縮み、
+   右のチームでは途中の位置から伸びて見えてしまう。枠の幅いっぱいに広げておく */
 .bPanel .regenbar {
+  align-self: stretch;
+  width: 100%;
   height: 4px;
   margin: 1px 0 2px;
   border-radius: 2px;
@@ -4703,6 +4690,45 @@ body.liveMode.liveDoubles #bBottom #endTurn .wait {
   opacity: 0.3;
   cursor: default;
   filter: grayscale(0.8);
+}
+
+/* メニュー：バトルモードのデモ（CPU どうしの対戦を見る）。遊ぶためのボタンと見分けられるよう、小さく控えめにする */
+#title .demoLinks {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.15);
+}
+
+#title .demoLinks .demoHead {
+  font-size: 12px;
+  opacity: 0.75;
+}
+
+#title .demoLinks .demoGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  width: 100%;
+  max-width: 300px;
+}
+
+#title .mode.battle .demoGrid button.demo {
+  width: auto;
+  min-width: 0;
+  height: 30px;
+  padding: 0 6px;
+  border-radius: 15px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: rgba(20, 30, 60, 0.8);
+  box-shadow: none;
+  font-size: 13px;
+  font-weight: bold;
+  letter-spacing: 0;
+  white-space: nowrap;
 }
 
 /* 同時モード：スキルを使ったあとの待ち時間（使えない間は SP のバーを灰色にし、「スキル× 残り秒数」の札を出す） */

@@ -262,5 +262,5 @@ function drawTrophy(): HTMLCanvasElement {
 // デモ（?battle&demo）：ボタンの代わりに残り秒数を出し、時間がたったら自動で進める
 // ---------------------------------------------------------------
 export const DEMO_BRACKET_WAIT = 3; // トーナメント表の演出が終わってから、試合を始めるまでの秒数
-export const DEMO_RESULT_WAIT = 5; // 勝ち負けの表示を出してから、トーナメント表へ進むまでの秒数
+export const DEMO_RESULT_WAIT = 5; // 勝ち負けの表示を出してから、次の試合へ（トーナメント表へ）進むまでの秒数
 export const DEMO_RESTART_WAIT = 10; // 優勝・敗退のトーナメント表を出してから、最初からやり直すまでの秒数

@@ -40,7 +40,7 @@ import { bs, chosenTarget, controller, isHuman, membersOf, selectedTarget, stats
 import { BONUS_KINDS, type BonusId, Launcher, WARMUP_STEPS, bonusItems, camera, coinMesh, coinMesh2, coins, teamOfCoin, pusherBody, pusherMesh, renderer, scene, skillMedalQueue, slipColliders, world } from "./battleBoard";
 import { stepPhysics } from "./battlePhysics";
 import { SKILL_SLIP_TIME, applyDamage, finishInput, gainTrails, launchFallTrails, onBonusWon, onSideLost, requestDrop, setSlippery, spillFrom, updatePhase, useSkill } from "./battleTurn";
-import { FAST_SPEED, dialogEl, fastForward, setFastIdle, showBigHit, showTurnResult, updateBand, updateCamera, updateOrderBar, updateUi } from "./battleHud";
+import { FAST_SPEED, dialogEl, fastForward, setFastIdle, showBigHit, showTurnResult, updateBand, updateCamera, updateOnTable, updateOrderBar, updateUi } from "./battleHud";
 import { updateCpu } from "./battleCpu";
 import { applyKeyTurn, updateTouchPad } from "./battleInput";
 import { updateAimGuide } from "./battleGuide";
@@ -201,6 +201,7 @@ function frame(now: number): void {
     launchFallTrails();
     bs.screen.update(animDt);
     updateUi();
+    updateOnTable();
     updateOrderBar(dt * speed);
   }
   updateTouchPad();

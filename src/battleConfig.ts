@@ -23,19 +23,6 @@ export const LINEUP = vsParam && LINEUPS.includes(vsParam) ? vsParam : urlParams
 /** ダブルス（2 対 2）で遊ぶか。false ならシングルス（1 対 1） */
 export const DOUBLES = LINEUP.length > 3;
 /**
- * 選手の番号ごとの、操作する人の番号（1〜4 が 1P〜4P、0 が CPU）。選手の番号の決まりは teamOf を参照。
- * デモと自動対戦では、ここに人の番号があっても CPU が動かす（isHuman を参照）
- */
-export const PLAYERS: number[] = (() => {
-  const [l, r] = LINEUP.split("-");
-  const no = (ch: string) => (ch === "C" ? 0 : Number(ch));
-  const list: number[] = [];
-  for (let k = 0; k < l.length; k++) list.push(no(l[k]), no(r[k]));
-  return list;
-})();
-/** 遊ぶ人の数 */
-export const HUMANS = Math.max(...PLAYERS);
-/**
  * 調整用の自動対戦（?battle&sim=回数）。CPU 同士の総当たりを、1 組につき「回数 × 左右入れ替えの 2 試合」行い、勝率などを集計する。
  * 演出（描画・光・音）を省き、物理と進行だけを早回しで進める。&shard=k/m を付けると、m 個に分けた k 番目（0 から）だけを行う
  * （ブラウザのタブを複数開いて、手分けして回すため）
@@ -50,8 +37,25 @@ export const SIM_CPU_LEVELS: [number, number] = (() => {
   const m = /^([0-2])-([0-2])$/.exec(urlParams.get("cpu") ?? "");
   return m ? [Number(m[1]), Number(m[2])] : [0, 0];
 })();
-/** デモ（?battle&demo）。操作は受け付けず（一時停止と音の設定だけは使える）、トーナメントを自動で進める */
+/**
+ * デモ（?battle&vs=1-C&demo。ダブルスは vs=1C-CC、同時モードは &rule=live を足す）。
+ * 戦っている様子を見るためのもので、人は出ない。8 組とも CPU で、トーナメントの全試合を実際に戦って見せる。
+ * 操作は受け付けない（一時停止の画面の、音の設定などは使える）
+ */
 export const DEMO = !SIM && urlParams.has("demo");
+/**
+ * 選手の番号ごとの、操作する人の番号（1〜4 が 1P〜4P、0 が CPU）。選手の番号の決まりは teamOf を参照。
+ * 自動対戦では、ここに人の番号があっても CPU が動かす（isHuman を参照）。デモでは、全員を CPU にする
+ */
+export const PLAYERS: number[] = (() => {
+  const [l, r] = LINEUP.split("-");
+  const no = (ch: string) => (ch === "C" || DEMO ? 0 : Number(ch));
+  const list: number[] = [];
+  for (let k = 0; k < l.length; k++) list.push(no(l[k]), no(r[k]));
+  return list;
+})();
+/** 遊ぶ人の数（デモでは 0） */
+export const HUMANS = Math.max(...PLAYERS);
 /** デバッグ（?battle&debug）。試合中に数字キーで HP・SP をすぐに変えられる（フリーモードの ?debug と同じ条件で有効にする） */
 export const DEBUG = !SIM && !DEMO && urlParams.has("debug");
 /** 人の番も CPU が動かすか（自動対戦とデモ） */

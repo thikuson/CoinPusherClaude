@@ -250,11 +250,26 @@ export function showTitle(): void {
     row(3, [], ["12-3C", "1C-23"]) +
     row(4, [], ["12-34"]) +
     `</div>` +
-    `</section>` +
+    // デモ：CPU どうしが戦う様子を見る（人は出ない）。遊び方（交互・同時）と人数（シングルス・ダブルス）の 4 とおり
+    `<div class="demoLinks">` +
+    `<span class="demoHead">デモ（CPU どうしの対戦を見る）</span>` +
+    `<div class="demoGrid">` +
+    `<button class="demo" data-vs="1-C" data-rule="turn">交互・シングルス</button>` +
+    `<button class="demo" data-vs="1C-CC" data-rule="turn">交互・ダブルス</button>` +
+    `<button class="demo" data-vs="1-C" data-rule="live">同時・シングルス</button>` +
+    `<button class="demo" data-vs="1C-CC" data-rule="live">同時・ダブルス</button>` +
     `</div>` +
-    // 作者の表記。ソースコードの置き場所（GitHub）へのリンクも兼ねる
-    `<a class="credit" href="https://github.com/thikuson/CoinPusherClaude" target="_blank" rel="noopener">© 2026 thikuson</a>`;
+    `</div>` +
+    `</section>` +
+    `</div>`;
   document.body.appendChild(title);
+  // 作者の表記。ソースコードの置き場所（GitHub）へのリンクも兼ねる。
+  // メニューの中に置くと、スマホで下へスクロールしたときに途中の位置に残ったり、バトルモードのボタンにかぶったりするので、
+  // メニューとは別に、画面のいちばん下の帯として出す（メニューはこの帯の上までの範囲でスクロールする。style.css）
+  const credit = document.createElement("div");
+  credit.id = "titleCredit";
+  credit.innerHTML = `<a href="https://github.com/thikuson/CoinPusherClaude" target="_blank" rel="noopener">© 2026 thikuson</a>`;
+  document.body.appendChild(credit);
   // 遊び方（交互／同時）の切り替え。選んだ方はブラウザーに覚えておく。
   // 同時モードで選べない組み合わせ（liveLineupOk を参照）のボタンは押せなくする
   let rule = "turn";
@@ -286,10 +301,16 @@ export function showTitle(): void {
       location.href = `${location.pathname}?battle&vs=${btn.dataset.vs}${rule === "live" ? "&rule=live" : ""}`;
     });
   });
+  title.querySelectorAll<HTMLButtonElement>("button.demo").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      location.href = `${location.pathname}?battle&vs=${btn.dataset.vs}&demo${btn.dataset.rule === "live" ? "&rule=live" : ""}`;
+    });
+  });
   const start = (load: boolean) => {
     unlockAudio();
     if (load && data) loadGame(data);
     title.remove();
+    credit.remove();
     document.body.classList.remove("titleMode");
     free.gameStarted = true;
     free.lastFrame = performance.now();

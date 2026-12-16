@@ -71,6 +71,11 @@ function isHumanEntry(i: number): boolean {
   return !!tour.players[i]?.some((p) => p > 0);
 }
 
+/** その組の試合を、くじで決めずに実際に戦うか（人のいる組。デモでは、全部の組の試合を戦って見せる） */
+function isPlayedEntry(i: number): boolean {
+  return DEMO || isHumanEntry(i);
+}
+
 /**
  * 表に出す、人の組の呼び方（人が 1 人のシングルスは「1P（あなた）」、ダブルスは「1P チーム」。
  * 人が 2 人以上のときは「1P」「1P・2P」「2P チーム」（CPU と組んでいるとき））
@@ -169,7 +174,7 @@ function resolveCpuMatches(round: number, until = Infinity): void {
   for (let k = 0; k < w.length && k < until; k++) {
     if (w[k] >= 0) continue;
     const [a, b] = matchEntries(round, k);
-    if (isHumanEntry(a) || isHumanEntry(b)) continue;
+    if (isPlayedEntry(a) || isPlayedEntry(b)) continue;
     w[k] = Math.random() < 0.5 ? a : b;
   }
 }
@@ -182,7 +187,7 @@ function resolveCpuMatches(round: number, until = Infinity): void {
 export function advanceTournament(): void {
   while (tour.round < 3) {
     const alive = aliveIn(tour.round);
-    if (!alive.some(isHumanEntry)) {
+    if (!alive.some(isPlayedEntry)) {
       // 人の組が全部負けた：残りの試合もくじで決めて、優勝者まで見せる
       tour.out = true;
       for (let r = tour.round; r < 3; r++) resolveCpuMatches(r);
@@ -190,7 +195,7 @@ export function advanceTournament(): void {
       return;
     }
     const w = roundWinners(tour.round);
-    const k = w.findIndex((x, kk) => x < 0 && matchEntries(tour.round, kk).some(isHumanEntry));
+    const k = w.findIndex((x, kk) => x < 0 && matchEntries(tour.round, kk).some(isPlayedEntry));
     if (k >= 0) {
       resolveCpuMatches(tour.round, k);
       tour.match = k;
@@ -686,7 +691,9 @@ function updateBracketHead(): void {
   if (tour.round >= 3) {
     // 人が 2 人以上のときは、優勝した人の番号を出す（例：「2P 優勝！」）
     const champ = championOf();
-    head.innerHTML = `<h1 class="champ">${HUMANS > 1 ? `${playersLabel(tour.players[champ])} ` : ""}優勝！</h1>`;
+    // デモ（人がいない）では、優勝した組のキャラの名前を出す
+    const who = DEMO ? `${entryName(tour.entrants[champ])} ` : HUMANS > 1 ? `${playersLabel(tour.players[champ])} ` : "";
+    head.innerHTML = `<h1 class="champ">${who}優勝！</h1>`;
   } else if (tour.out) {
     head.innerHTML = `<h1 class="out">${HUMANS > 1 && tour.humans.length > 1 ? "全員敗退" : "敗退"}</h1>`;
   } else {

@@ -124,7 +124,9 @@ export function endGame(winner: 0 | 1 | 2, reason: string, delay = 2.2): void {
   let cls = "draw";
   if (winner !== 2) {
     const loser = otherTeam(winner);
-    if (HUMANS === 1) [label, cls] = hasPlayer(winner) ? ["YOU WIN!", "win"] : ["YOU LOSE…", "over"];
+    // デモ（人がいない）では、勝ったチームのキャラの名前を出す
+    if (DEMO) [label, cls] = [`${membersOf(winner).map((i) => bs.fighters[i].char.name).join("＆")} の勝ち！`, "win named"];
+    else if (HUMANS === 1) [label, cls] = hasPlayer(winner) ? ["YOU WIN!", "win"] : ["YOU LOSE…", "over"];
     else if (hasPlayer(winner)) [label, cls] = [`${teamLabel(winner)} の勝ち！`, "win"];
     else [label, cls] = [`${teamLabel(loser)} の負け…`, "over"];
   }
@@ -156,7 +158,7 @@ export function endGame(winner: 0 | 1 | 2, reason: string, delay = 2.2): void {
     let button = "";
     if (DEMO) button = `<div class="demoNote"></div>`; // デモはボタンを置かず、数秒後に自動で進める
     else if (winner === 2) button = `<button id="retry">再試合</button>`;
-    else button = final ? `<button id="next">優勝の表彰へ</button>` : `<button id="next">トーナメント表へ</button>`;
+    else button = final ? `<button id="next">優勝の表彰へ</button>` : `<button id="next">次の試合へ</button>`;
     // 成績：両方のチームに人がいるときは左右に並べ、片方だけなら人のチームの分を出す
     const stats = hasPlayer(0) && hasPlayer(1) ? versusStatsHtml(results[0], results[1]) : resultStatsHtml(results[hasPlayer(1) ? 1 : 0]);
     dialogEl.innerHTML =
@@ -187,7 +189,7 @@ export function endGame(winner: 0 | 1 | 2, reason: string, delay = 2.2): void {
     dialogEl.querySelector("#retry")?.addEventListener("click", retry);
     if (DEMO) {
       const note = dialogEl.querySelector(".demoNote");
-      const text = winner === 2 ? "再試合" : "トーナメント表へ進みます";
+      const text = winner === 2 ? "再試合" : "次の試合へ進みます";
       demoCountdown(note, DEMO_RESULT_WAIT, (s) => `${s} 秒後に${text}`, winner === 2 ? retry : goNext);
     }
   }, delay * 1000);

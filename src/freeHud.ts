@@ -1,8 +1,8 @@
-// フリーモードの画面の表示：画面左の情報、左下の操作ボタン（保存・一時停止・音）、ゴールドラッシュと目押しのボタン
+// フリーモードの画面の表示：画面左の情報、一時停止のボタンと一時停止の画面（保存・音・メニューへ）、ゴールドラッシュと目押しのボタン
 
 import { setAudioPaused, setSoundSettings, unlockAudio } from "./sound";
 import { PAYOUTS, SYMBOL_NAMES } from "./slot";
-import { createTouchPad, usesTouchPad } from "./touchPad";
+import { createTouchPad, setDropEnabled, usesTouchPad } from "./touchPad";
 import { CLEAR_LEVEL, DEMO_MODE, SPECIAL_UNLOCK_SEVENS } from "./freeConfig";
 import { slot } from "./freeBoard";
 import { levelOf } from "./freeStage";
@@ -17,15 +17,15 @@ import { dialogEl } from "./freeEnd";
 import { free } from "./freeState";
 
 // スマホ・タブレット用の「↑」「↓」「投入」ボタン（タッチ操作の端末だけに出す。PC では style.css で隠す）
-if (!DEMO_MODE) {
-  createTouchPad({
-    keys,
-    enabled: canOperate,
-    nudge: (dir) => setLauncherAim(launcherTargetAim + dir * AIM_NUDGE),
-    drop: () => launcher.drop(),
-    onPress: unlockAudio,
-  });
-}
+const touchPadEl = DEMO_MODE
+  ? null
+  : createTouchPad({
+      keys,
+      enabled: canOperate,
+      nudge: (dir) => setLauncherAim(launcherTargetAim + dir * AIM_NUDGE),
+      drop: () => launcher.drop(),
+      onPress: unlockAudio,
+    });
 
 // 左上の「手持ち」の枠：いまコインを投入できる（手持ちが 1 枚以上ある）ときは黄色、0 枚のときは灰色にする
 const creditItem = creditEl.closest(".item")!;
@@ -34,6 +34,8 @@ let creditItemState = "";
 export function updateCreditItem(): void {
   const state = usableCredit() - launcher.pending > 0 ? "ready" : "empty";
   if (state === creditItemState) return;
+  // 手持ちが 0 枚のときは、「投入」ボタンも押せなくする
+  setDropEnabled(touchPadEl, state === "ready");
   creditItemState = state;
   creditItem.classList.toggle("ready", state === "ready");
   creditItem.classList.toggle("empty", state === "empty");
@@ -132,18 +134,14 @@ export function updateInfo(): void {
 }
 
 // ---------------------------------------------------------------
-// 画面左下の操作ボタン（保存・一時停止・音の設定）
+// 一時停止のボタンと、一時停止の画面（保存・音の設定・メニューへ）
+// 画面に出すボタンは一時停止（❚❚）だけにする。保存・音・メニューへは、コイン落としの操作に直接関係がなく、
+// 遊んでいる最中に間違えて押すと困る（特に「メニューへ」）ので、一時停止の画面の中にまとめる
 // ---------------------------------------------------------------
 const controlsEl = document.createElement("div");
 controlsEl.id = "controls";
 controlsEl.className = "gameUi";
 document.body.appendChild(controlsEl);
-
-// 保存ボタン（デモモードにはない）
-const saveBtn = document.createElement("button");
-saveBtn.id = "saveBtn";
-saveBtn.textContent = "保存";
-if (!DEMO_MODE) controlsEl.appendChild(saveBtn);
 
 // 一時停止（すべてのモードで使える。P キーでも切り替えられる）
 export let paused = false;
@@ -152,13 +150,28 @@ pauseBtn.id = "pauseBtn";
 controlsEl.appendChild(pauseBtn);
 const pauseOverlay = document.createElement("div");
 pauseOverlay.id = "pauseOverlay";
-pauseOverlay.innerHTML = `<div class="label">PAUSE</div><div class="hint">${usesTouchPad() ? "「再開」ボタンで続きから遊べます" : "「再開」ボタンか P キーで続きから遊べます"}</div>`;
+pauseOverlay.innerHTML =
+  `<div class="label">PAUSE</div>` +
+  `<div class="pausePanel"><button class="resume">▶ 再開</button></div>` +
+  `<div class="hint">${usesTouchPad() ? "「再開」ボタンで続きから遊べます" : "「再開」ボタンか P キーで続きから遊べます"}</div>`;
 document.body.appendChild(pauseOverlay);
+const pausePanel = pauseOverlay.querySelector<HTMLElement>(".pausePanel")!;
+pausePanel.querySelector(".resume")!.addEventListener("click", () => {
+  unlockAudio();
+  setPaused(false);
+});
+
+// 保存ボタン（デモモードにはない）
+const saveBtn = document.createElement("button");
+saveBtn.id = "saveBtn";
+saveBtn.textContent = "保存";
+if (!DEMO_MODE) pausePanel.appendChild(saveBtn);
 
 export function setPaused(p: boolean): void {
   paused = p;
-  // 名前の部分（.lbl）は、スマホの縦向きでは止めていないときだけ隠して、記号だけにする（style.css）
-  pauseBtn.innerHTML = paused ? `▶<span class="lbl"> 再開</span>` : `❚❚<span class="lbl"> 一時停止</span>`;
+  // 止めていない間は記号（❚❚）だけにして、ボタンを小さくする（止めている間は「▶ 再開」と出す）
+  pauseBtn.innerHTML = paused ? `▶<span class="lbl"> 再開</span>` : `❚❚`;
+  pauseBtn.title = paused ? "再開する（P キー）" : "一時停止（P キー）。保存・音の設定・メニューへは、一時停止の画面にあります";
   pauseBtn.classList.toggle("active", paused);
   pauseOverlay.classList.toggle("on", paused);
   // 一時停止中は、音も画面の文字の点滅などの動きもすべて止める
@@ -188,28 +201,13 @@ try {
 }
 const soundGroup = document.createElement("div");
 soundGroup.id = "soundGroup";
+soundGroup.className = "row";
 soundGroup.innerHTML =
   `<button id="soundToggle"></button>` +
   `<button id="volDown" title="音量を下げる">−</button>` +
   `<span id="volLevel"></span>` +
   `<button id="volUp" title="音量を上げる">＋</button>`;
-// スマホの縦向きでは、音の設定をまとめた小さなボタン（「🔊 5」）だけを並べ、押すと音の設定の小窓を開く
-// （画面の上の「LEVEL」と同じ行に収めるため。小窓の位置と表示は style.css で決める）
-const soundMini = document.createElement("button");
-soundMini.id = "soundMini";
-soundMini.title = "音の設定";
-controlsEl.appendChild(soundMini);
-controlsEl.appendChild(soundGroup);
-soundMini.addEventListener("click", () => {
-  unlockAudio();
-  controlsEl.classList.toggle("soundOpen");
-});
-// 小窓の外を押したら閉じる
-document.addEventListener("pointerdown", (ev) => {
-  const t = ev.target as Node | null;
-  if (controlsEl.classList.contains("soundOpen") && t && !soundGroup.contains(t) && !soundMini.contains(t))
-    controlsEl.classList.remove("soundOpen");
-});
+pausePanel.appendChild(soundGroup);
 const soundToggle = soundGroup.querySelector<HTMLButtonElement>("#soundToggle")!;
 const volDown = soundGroup.querySelector<HTMLButtonElement>("#volDown")!;
 const volUp = soundGroup.querySelector<HTMLButtonElement>("#volUp")!;
@@ -224,8 +222,6 @@ function applySound(): void {
   volDown.disabled = soundLevel <= 0;
   volUp.disabled = soundLevel >= 10;
   soundGroup.classList.toggle("muted", !soundOn);
-  soundMini.textContent = soundOn ? `🔊 ${soundLevel}` : "🔇";
-  soundMini.classList.toggle("off", !soundOn);
   try {
     localStorage.setItem(SOUND_KEY, JSON.stringify({ on: soundOn, level: soundLevel }));
   } catch {
@@ -253,20 +249,11 @@ volUp.addEventListener("click", () => {
   soundOn = true;
   applySound();
 });
-// メニューへ戻るボタン（バトルモードと同じく、操作ボタンの並びの右端に置く）。
-// スマホでは並びに入りきらないので、一時停止の画面の「メニューへ」から戻る（style.css）
-const menuBtn = document.createElement("button");
-menuBtn.id = "menuBtn";
-menuBtn.textContent = "メニューへ";
-controlsEl.appendChild(menuBtn);
-menuBtn.addEventListener("click", () => {
-  unlockAudio();
-  confirmToMenu();
-});
+// メニューへ戻るボタン（一時停止の画面のいちばん下）
 const pauseMenuBtn = document.createElement("button");
 pauseMenuBtn.className = "toMenu";
 pauseMenuBtn.textContent = "メニューへ";
-pauseOverlay.appendChild(pauseMenuBtn);
+pausePanel.appendChild(pauseMenuBtn);
 pauseMenuBtn.addEventListener("click", () => {
   unlockAudio();
   confirmToMenu();

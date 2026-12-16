@@ -2,7 +2,7 @@
 
 import * as THREE from "three";
 import { unlockAudio } from "./sound";
-import { acceptsBoardPointer, createTouchPad } from "./touchPad";
+import { acceptsBoardPointer, createTouchPad, setDropEnabled } from "./touchPad";
 import { DEBUG, DEMO, DOUBLES, HUMANS, LIVE, PUSHER_TOP, SP_MAX } from "./battleConfig";
 import { alive, bs, controller, isHuman, liveFront, teamOf, whoLabel } from "./battleState";
 import { AIM_KEY_SPEED, AIM_NUDGE, type Launcher, MAX_AIM, MIN_AIM, camera, renderer } from "./battleBoard";
@@ -211,6 +211,13 @@ export function updateTouchPad(): void {
   // 同時モードのダブルスで、バディ（CPU）が前に出ている間も暗くする
   const active = LIVE ? bs.phase === "live" && liveFront(teamOf(Math.max(0, controller()))) === controller() : bs.phase === "turn" && isHuman(bs.owner);
   touchPadEl.classList.toggle("idle", !(active && !bs.paused));
+  // 手持ち（同時モードでは、いま投入できる枚数）が 0 枚のときは、「投入」ボタンを押せなくする。
+  // 交互モードでは、投入機に入れてまだ出ていない分も引いて数える（上の段の手持ちの表示と同じ）
+  // 交互モードで人の番でないときは、いま操作している人（次に投入する人）の手持ちで決める
+  const who = LIVE ? (bs.fighters ? liveFront(teamOf(Math.max(0, controller()))) : -1) : isHuman(bs.owner) ? bs.owner : controller();
+  const f = who >= 0 ? bs.fighters?.[who] : undefined;
+  const left = f ? f.hand - (!LIVE && who === bs.owner ? bs.launchers[teamOf(who)].pending : 0) : 1;
+  setDropEnabled(touchPadEl, left > 0);
   // スライダーのつまみを、いま操作している人の投入機の向きに合わせる（↑↓ キーや、番の前に向けた分も映す）
   const knob = touchPadEl.querySelector<HTMLElement>(".aimSlider .knob");
   const l = aimLauncher() ?? (bs.launchers && bs.owner >= 0 ? bs.launchers[teamOf(bs.owner)] : null);

@@ -6,7 +6,7 @@ import { type CharDef, getSprite, makePortrait, skillDesc } from "./battleChars"
 import { usesTouchPad } from "./touchPad";
 import { DEBUG, DEMO, DOUBLES, FRONT_Z, HUMANS, LIVE, LIVE_DAMAGE_MUL, MAX_TURNS, SCREEN_H, SCREEN_W, SCREEN_Y, SIM, SP_MAX, TABLE_HALF_W, TURN_TIME, WALL_Z, dropMultiplier } from "./battleConfig";
 import { type TeamNo, alive, atkMul, bs, chosenTarget, controller, isHuman, liveFront, membersOf, selectedTarget, teamOf, turnHolder, turnNumber, whoLabel } from "./battleState";
-import { CAM_POS, CAM_TARGET, CHUTE_TOP_Y, LAUNCHER_PIVOT_Z, camera, frameMat, screenBezels, screenMat, screenMesh } from "./battleBoard";
+import { CAM_POS, CAM_TARGET, CHUTE_TOP_Y, LAUNCHER_PIVOT_Z, camera, coins, frameMat, screenBezels, screenMat, screenMesh, teamOfCoin } from "./battleBoard";
 import { canEndTurn, canResign, canUseSkill, finishInput, guardFor, resign } from "./battleTurn";
 import { humanSkill, humanSwap, keys } from "./battleInput";
 import { canSwap, liveLeft } from "./battleLive";
@@ -447,40 +447,44 @@ function drawClock(): void {
   }
 }
 
-// 一時停止・音・早送り・ガイド・メニューへのボタン（画面のいちばん下に並べる。いつも使うものではないので、上の段には置かない）。
+// 画面に出すボタンは一時停止（❚❚）だけにする（画面のいちばん下に置く）。
+// 音・早送り・ガイド・メニューへのボタンは、コイン落としの操作に直接関係がなく、遊んでいる最中に
+// 間違えて押すと困る（特に「メニューへ」）ので、一時停止の画面の中にまとめる。
 // 一時停止の幕（#pauseOverlay）より手前に出し、一時停止中でも「再開」を押せるようにする
 const controlsEl = document.createElement("div");
 controlsEl.id = "bControls";
 controlsEl.className = "gameUi";
 document.body.appendChild(controlsEl);
 const pauseBtn = document.createElement("button");
+pauseBtn.className = "pauseBtn";
 controlsEl.appendChild(pauseBtn);
-// 音のボタン：押すと、ボタンの並びの上に音の設定の小窓（ON/OFF と音量 0〜10）を開く。
-// ボタンの並びはスマホでは幅がいっぱいなので、音量の −・＋ は並びに入れず、小窓にまとめる
-const soundBtn = document.createElement("button");
-soundBtn.className = "soundBtn";
-controlsEl.appendChild(soundBtn);
-const soundPop = document.createElement("div");
-soundPop.id = "bSoundPop";
-soundPop.innerHTML =
+// 一時停止の画面：「PAUSE」の下に、再開・音の設定・早送り・ガイド・メニューへのボタンを並べる
+const pauseOverlay = document.createElement("div");
+pauseOverlay.id = "pauseOverlay";
+pauseOverlay.innerHTML =
+  `<div class="label">PAUSE</div>` +
+  `<div class="pausePanel">` +
+  `<button class="resume">▶ 再開</button>` +
+  `<div class="row soundRow">` +
   `<button class="toggle"></button>` +
   `<button class="down" title="音量を下げる">−</button>` +
   `<span class="level"></span>` +
-  `<button class="up" title="音量を上げる">＋</button>`;
-controlsEl.appendChild(soundPop);
-const soundToggleBtn = soundPop.querySelector<HTMLButtonElement>(".toggle")!;
-const volDownBtn = soundPop.querySelector<HTMLButtonElement>(".down")!;
-const volUpBtn = soundPop.querySelector<HTMLButtonElement>(".up")!;
-const volLevelEl = soundPop.querySelector<HTMLSpanElement>(".level")!;
-const fastBtn = document.createElement("button");
-fastBtn.className = "fastBtn";
-controlsEl.appendChild(fastBtn);
-const guideBtn = document.createElement("button");
-controlsEl.appendChild(guideBtn);
-const menuBtn = document.createElement("button");
-menuBtn.textContent = "メニューへ";
-menuBtn.className = "menuBtn"; // 早送りと押し間違えないよう、少し離して置く（style.css）
-controlsEl.appendChild(menuBtn);
+  `<button class="up" title="音量を上げる">＋</button>` +
+  `</div>` +
+  `<div class="row"><button class="fastBtn"></button><button class="guideBtn"></button></div>` +
+  `<button class="toMenu">メニューへ</button>` +
+  `</div>` +
+  `<div class="hint">${usesTouchPad() ? "「再開」ボタンで続きから遊べます" : "「再開」ボタンか P キーで続きから遊べます"}</div>`;
+document.body.appendChild(pauseOverlay);
+const resumeBtn = pauseOverlay.querySelector<HTMLButtonElement>(".resume")!;
+const soundRow = pauseOverlay.querySelector<HTMLElement>(".soundRow")!;
+const soundToggleBtn = soundRow.querySelector<HTMLButtonElement>(".toggle")!;
+const volDownBtn = soundRow.querySelector<HTMLButtonElement>(".down")!;
+const volUpBtn = soundRow.querySelector<HTMLButtonElement>(".up")!;
+const volLevelEl = soundRow.querySelector<HTMLSpanElement>(".level")!;
+const fastBtn = pauseOverlay.querySelector<HTMLButtonElement>(".fastBtn")!;
+const guideBtn = pauseOverlay.querySelector<HTMLButtonElement>(".guideBtn")!;
+const menuBtn = pauseOverlay.querySelector<HTMLButtonElement>(".toMenu")!;
 menuBtn.addEventListener("click", () => {
   location.href = location.pathname;
 });
@@ -514,7 +518,8 @@ export function buildTop(): void {
   const col = (team: TeamNo) => membersOf(team).map(panel).join("");
   topEl.innerHTML =
     `<div class="bCol left">${col(0)}</div>` +
-    `<div class="bCenter"><div class="turnNo"></div><div class="clockBox"></div><div class="dropsLeft"></div></div>` +
+    // ターン数（同時モードは残り時間）の下に、いま台の上にあるコインの枚数を出す（updateOnTable）
+    `<div class="bCenter"><div class="turnBox"><div class="turnNo"></div><div class="onTable"></div></div><div class="clockBox"></div><div class="dropsLeft"></div></div>` +
     `<div class="bCol right">${col(1)}</div>`;
   topEl.classList.toggle("doubles", DOUBLES);
   for (const f of bs.fighters) {
@@ -524,6 +529,29 @@ export function buildTop(): void {
   topEl.querySelector(".clockBox")!.appendChild(clockCanvas);
   clockState = "";
   topState = "";
+  onTableState = "";
+}
+
+/**
+ * 「台の上」のコインの枚数（バトルの目安にする）。同時モードでは、コインの色（チーム）ごとに分けて出す
+ * （左のチームは金色、右のチームは青みがかった銀色）
+ */
+let onTableState = "";
+export function updateOnTable(): void {
+  const el = topEl.querySelector<HTMLElement>(".onTable");
+  if (!el) return;
+  let html: string;
+  if (LIVE) {
+    let n1 = 0;
+    for (const c of coins) if (teamOfCoin(c) === 1) n1++;
+    const n0 = coins.length - n1;
+    html = `<span class="lbl">台の上</span><span class="t0"><i></i><b>${n0}</b></span><span class="t1"><i></i><b>${n1}</b></span>`;
+  } else {
+    html = `<span class="lbl">台の上</span><b>${coins.length}</b><span class="unit">枚</span>`;
+  }
+  if (html === onTableState) return;
+  onTableState = html;
+  el.innerHTML = html;
 }
 
 /** スキルの説明が 2 行分の高さに収まるまで、文字を小さくする（下の段の高さを変えないため。style.css を参照） */
@@ -733,15 +761,13 @@ try {
 }
 function applySound(): void {
   setSoundSettings(soundOn, soundLevel);
-  soundBtn.textContent = soundOn ? `🔊 音量 ${soundLevel}` : "🔇 音 OFF";
-  soundBtn.classList.toggle("off", !soundOn);
-  soundBtn.title = "音の設定（M キーで音の ON/OFF）";
+  soundToggleBtn.title = "M キーでも切り替えられます";
   soundToggleBtn.textContent = soundOn ? "🔊 音 ON" : "🔇 音 OFF";
   soundToggleBtn.classList.toggle("off", !soundOn);
   volLevelEl.textContent = `音量 ${soundLevel}`;
   volDownBtn.disabled = soundLevel <= 0;
   volUpBtn.disabled = soundLevel >= 10;
-  soundPop.classList.toggle("muted", !soundOn);
+  soundRow.classList.toggle("muted", !soundOn);
   try {
     localStorage.setItem(SOUND_KEY, JSON.stringify({ on: soundOn, level: soundLevel }));
   } catch {
@@ -826,10 +852,6 @@ export function toggleSound(): void {
   applySound();
 }
 applySound();
-soundBtn.addEventListener("click", () => {
-  unlockAudio();
-  controlsEl.classList.toggle("soundOpen");
-});
 soundToggleBtn.addEventListener("click", () => {
   unlockAudio();
   toggleSound();
@@ -846,19 +868,11 @@ volUpBtn.addEventListener("click", () => {
   soundOn = true;
   applySound();
 });
-// 小窓の外を押したら閉じる
-document.addEventListener("pointerdown", (ev) => {
-  const t = ev.target as Node | null;
-  if (controlsEl.classList.contains("soundOpen") && t && !soundPop.contains(t) && !soundBtn.contains(t))
-    controlsEl.classList.remove("soundOpen");
-});
-const pauseOverlay = document.createElement("div");
-pauseOverlay.id = "pauseOverlay";
-pauseOverlay.innerHTML = `<div class="label">PAUSE</div><div class="hint">${usesTouchPad() ? "「再開」ボタンで続きから遊べます" : "「再開」ボタンか P キーで続きから遊べます"}</div>`;
-document.body.appendChild(pauseOverlay);
 export function setPaused(p: boolean): void {
   bs.paused = p;
-  pauseBtn.textContent = bs.paused ? "▶ 再開" : "❚❚ 一時停止";
+  // 止めていない間は記号（❚❚）だけにして、ボタンを小さくする（止めている間は「▶ 再開」と出す）
+  pauseBtn.textContent = bs.paused ? "▶ 再開" : "❚❚";
+  pauseBtn.title = bs.paused ? "再開する（P キー）" : "一時停止（P キー）。音・早送り・ガイド・メニューへは、一時停止の画面にあります";
   pauseBtn.classList.toggle("active", bs.paused);
   pauseOverlay.classList.toggle("on", bs.paused);
   setAudioPaused(bs.paused);
@@ -866,10 +880,19 @@ export function setPaused(p: boolean): void {
   keys.clear();
 }
 setPaused(false);
+/** 一時停止を切り替えてよい場面か（キャラ選択とトーナメント表は、それぞれの画面にメニューへのボタンがあるので止めない。
+ * 勝負がついたあと（結果の画面）は、音やメニューへのボタンを使えるよう、止められるようにする） */
+export function canPause(): boolean {
+  return bs.phase !== "select" && bs.phase !== "bracket";
+}
 pauseBtn.addEventListener("click", () => {
   unlockAudio();
-  if (bs.phase === "select" || bs.phase === "bracket" || bs.phase === "over") return;
+  if (!canPause()) return;
   setPaused(!bs.paused);
+});
+resumeBtn.addEventListener("click", () => {
+  unlockAudio();
+  setPaused(false);
 });
 
 if (DEMO) {
@@ -877,11 +900,11 @@ if (DEMO) {
   badge.id = "modeBadge";
   badge.className = "battle";
   badge.textContent = "デモ";
-  // 一時停止・音・メニューへのボタンの並びの右端に出す
+  // 一時停止のボタンの右に出す
   controlsEl.appendChild(badge);
 }
 
-// デバッグ：デモと同じ場所（一時停止などのボタンの並びの右端）に、青いしま模様で「デバッグ」とキーの説明を出す
+// デバッグ：デモと同じ場所（一時停止のボタンの右）に、青いしま模様で「デバッグ」とキーの説明を出す
 if (DEBUG) {
   const badge = document.createElement("div");
   badge.id = "modeBadge";

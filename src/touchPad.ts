@@ -40,6 +40,16 @@ export interface TouchPadOptions {
   codes?: [string, string];
 }
 
+/**
+ * 「投入」ボタンを、押せる・押せない状態に切り替える（手持ちが 0 枚のときに押せなくする）。
+ * 押せないときは灰色にし、押しても投入しない（状態が変わったときだけ書き換える）
+ */
+export function setDropEnabled(pad: HTMLElement | null, on: boolean): void {
+  const drop = pad?.querySelector<HTMLButtonElement>(".drop");
+  if (!drop || drop.disabled === !on) return;
+  drop.disabled = !on;
+}
+
 /** 操作ボタンを作って画面に置く。返り値はボタンの外側の枠 */
 export function createTouchPad(opts: TouchPadOptions): HTMLElement {
   const el = document.createElement("div");
@@ -86,7 +96,7 @@ export function createTouchPad(opts: TouchPadOptions): HTMLElement {
   el.querySelector<HTMLElement>(".drop")!.addEventListener("pointerdown", (ev) => {
     ev.preventDefault();
     opts.onPress?.();
-    if (opts.enabled()) opts.drop();
+    if (opts.enabled() && !(ev.currentTarget as HTMLButtonElement).disabled) opts.drop();
   });
   // 長押しで出るメニュー（文字の選択など）を出さない
   el.addEventListener("contextmenu", (ev) => ev.preventDefault());
