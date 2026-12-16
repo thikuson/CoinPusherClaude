@@ -3,6 +3,7 @@
 import * as THREE from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import RAPIER from "@dimforge/rapier3d-simd-compat";
+import { usesTouchPad } from "./touchPad";
 import { SlotScreen } from "./slot";
 import { CHECKER_HALF_W_START, CHECKER_POINTS, FRONT_Z, PUSHER_CENTER_Y, PUSHER_FRONT_MAX, PUSHER_FRONT_MIN, PUSHER_HALF_D, PUSHER_HALF_H, PUSHER_TOP, SIDE_GAP_LEN, SIDE_GAP_W, SIDE_GAP_Z0, STEP, TABLE_HALF_W, WALL_RESTITUTION, WALL_TOP, WALL_Z } from "./freeConfig";
 import { free } from "./freeState";
@@ -63,7 +64,10 @@ scene.add(new THREE.HemisphereLight(0xfff4e0, 0x302040, 0.6));
 const sun = new THREE.DirectionalLight(0xffffff, 1.6);
 sun.position.set(3, 12, 6);
 sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048);
+// 影の細かさ（影を計算するための画像の一辺の画素数）。スマホ・タブレット（タッチ操作の端末）では 1024 に下げる。
+// 2048 では GPU メモリを約 17MB 使うが、1024 なら約 4MB で済む。画面が小さいので、影の縁が少しぼやけても目立ちにくい
+const SHADOW_MAP_SIZE = usesTouchPad() ? 1024 : 2048;
+sun.shadow.mapSize.set(SHADOW_MAP_SIZE, SHADOW_MAP_SIZE);
 sun.shadow.camera.left = -10;
 sun.shadow.camera.right = 10;
 sun.shadow.camera.top = 10;
