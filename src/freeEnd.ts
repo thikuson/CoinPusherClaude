@@ -237,6 +237,13 @@ export function showTitle(): void {
     `<button id="continueGame" ${data ? "" : "disabled"}>つづきから</button>` +
     `</div>` +
     `<div class="saveInfo">${info}</div>` +
+    // デモ：投入機の向きとコインの投入を自動で行う様子を見る（URL に ?demo を付けて読み込み直す）
+    `<div class="demoLinks">` +
+    `<span class="demoHead">デモ（自動で遊ぶ様子を見る）</span>` +
+    `<div class="demoGrid single">` +
+    `<button class="demo" id="freeDemo">フリーモード</button>` +
+    `</div>` +
+    `</div>` +
     `</section>` +
     `<section class="mode battle">` +
     `<h2>バトルモード</h2>` +
@@ -301,7 +308,10 @@ export function showTitle(): void {
       location.href = `${location.pathname}?battle&vs=${btn.dataset.vs}${rule === "live" ? "&rule=live" : ""}`;
     });
   });
-  title.querySelectorAll<HTMLButtonElement>("button.demo").forEach((btn) => {
+  title.querySelector<HTMLButtonElement>("#freeDemo")!.addEventListener("click", () => {
+    location.href = `${location.pathname}?demo`;
+  });
+  title.querySelectorAll<HTMLButtonElement>(".mode.battle button.demo").forEach((btn) => {
     btn.addEventListener("click", () => {
       location.href = `${location.pathname}?battle&vs=${btn.dataset.vs}&demo${btn.dataset.rule === "live" ? "&rule=live" : ""}`;
     });

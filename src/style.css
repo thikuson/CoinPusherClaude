@@ -4692,13 +4692,14 @@ body.liveMode.liveDoubles #bBottom #endTurn .wait {
   filter: grayscale(0.8);
 }
 
-/* メニュー：バトルモードのデモ（CPU どうしの対戦を見る）。遊ぶためのボタンと見分けられるよう、小さく控えめにする */
+/* メニュー：フリーモードとバトルモードのデモ（自動で遊ぶ様子・CPU どうしの対戦を見る）。遊ぶためのボタンと見分けられるよう、小さく控えめにする */
 #title .demoLinks {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 6px;
   width: 100%;
+  margin-top: auto; /* 枠のいちばん下に置く（フリーモードとバトルモードで高さが違っても、下にそろう） */
   padding-top: 10px;
   border-top: 1px solid rgba(255, 255, 255, 0.15);
 }
@@ -4716,7 +4717,23 @@ body.liveMode.liveDoubles #bBottom #endTurn .wait {
   max-width: 300px;
 }
 
-#title .mode.battle .demoGrid button.demo {
+/* フリーモードのデモはボタンが 1 つなので、1 列にして中央に置く。
+   枠が横に並ぶときは、バトルモードのデモ（2 行）と同じ高さを取り、「デモ」の見出しと上の線の高さをそろえる
+   （ボタンは上に寄せ、下を空ける。枠が縦に並ぶスマホでは、空けない） */
+#title .demoLinks .demoGrid.single {
+  grid-template-columns: 1fr;
+  align-content: start;
+  max-width: 147px;
+  min-height: 66px; /* ボタン 2 行分（30px × 2 ＋ すき間 6px） */
+}
+
+@media (max-width: 600px) {
+  #title .demoLinks .demoGrid.single {
+    min-height: 0;
+  }
+}
+
+#title .mode .demoGrid button.demo {
   width: auto;
   min-width: 0;
   height: 30px;
